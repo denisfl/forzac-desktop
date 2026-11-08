@@ -1,0 +1,78 @@
+## 1. Spike: the runtime
+
+- [ ] 1.1 PyTorch Lite 2.1 (lite interpreter, static, no Python) built for macOS arm64; `tts.ptl`, `accentor.ptl`,
+  `homosolver.ptl` from the Android app's export run from a Rust example through a C++ shim — ✓ the 30 references:
+  correlation ≥ 0.99 with Python's sound; RTF and load time on the M1
+- [ ] 1.2 The same for Linux aarch64 and x86_64 (built in `ci/` containers) — ✓ the references pass on the Pi 5 and in
+  an x86_64 container; the x86_64 build's CPU requirements (AVX2) written down
+- [ ] 1.3 Measurements on hardware — ✓ RTF ≤ 0.33 and first sentence ≤ 1.5 s with the networks loaded on the Pi 5 and
+  the M1; library size per target ≤ 25 MB; memory while loaded
+- [ ] 1.4 The decision in design.md, decision 2 — ✓ chosen runtime and why; if not PyTorch Lite, this task list is
+  updated before group 2
+
+## 2. Core
+
+- [ ] 2.1 Sentences from a `Locator` on, with `Locator` ranges and pauses: notes markers skipped, pictures, tables,
+  empty lines and code skipped, formulas linear, verse lines, long sentences split at punctuation — ✓ tests ported from
+  the Android app's (`:core:model`) plus FB2, EPUB and Markdown samples
+- [ ] 2.2 `russian_numbers`: numbers and Roman numerals in words, inflected — ✓ the Android app's `RussianNumbersTest`
+  cases pass
+- [ ] 2.3 The Silero front end (text to ids, stress, homographs, phrases) ported from `SileroText.kt`,
+  `SileroStress.kt`, `Silero.kt` — ✓ ids and stresses equal the references for all 30 sentences
+- [ ] 2.4 The `Voice` trait and the Silero voice; the synthesis worker: one or two sentences ahead, cancel between
+  sentences, speed as the model's tempo — ✓ tests with a fake voice: order, cancel, pause, sleep timer ("to the end of
+  the chapter" included)
+- [ ] 2.5 The voice table (`ru-xenia`), download into a temporary folder, SHA-256 checks, one rename into place,
+  cancel, one download per process, delete — ✓ tests against a local HTTP server: success, a bad checksum, offline,
+  cancel leave the folder as specified
+- [ ] 2.6 The C ABI for macOS (`ffi.rs`, `forzac.h`): sentences, the worker, PCM buffers, voice state and progress
+
+## 3. GTK shell
+
+- [ ] 3.1 Keys `a`, `Shift+A`, `,` `.` `<` `>` — ✓ none taken in either shell or by the help card; the help's "Read
+  aloud" section
+- [ ] 3.2 The top bar's button (headphones icon), only for text books with a voice
+- [ ] 3.3 Sound through `cpal`: sentences and pauses queued, pause within 200 ms, device loss pauses — ✓ 30 minutes on
+  the Pi 5 without a gap longer than the pause + 150 ms
+- [ ] 3.4 The highlight in each theme's colour, automatic turns in "Slide" and "Scroll", "Back to reading" — ✓ no extra
+  missed frames against key turns (`--turns`-style measurement)
+- [ ] 3.5 The player: expanded, the pill after 4 s, progress ring and lines, "Try again", speed, sleep timer
+- [ ] 3.6 MPRIS over GIO D-Bus — ✓ `playerctl play-pause`, `next`, `metadata` on the Pi 5 desktop
+- [ ] 3.7 Settings › Voices: the row, the credit, Delete with its question
+
+## 4. macOS shell
+
+- [ ] 4.1 The button, keys and help, as 3.1–3.2
+- [ ] 4.2 Sound through `AVAudioEngine`/`AVAudioPlayerNode`; route change pauses — ✓ 30 minutes on the M1 without a gap;
+  AirPods out pauses
+- [ ] 4.3 The highlight, automatic turns with Core Animation, "Back to reading"
+- [ ] 4.4 The player as 3.5
+- [ ] 4.5 Now Playing and remote commands — ✓ Control Centre shows the book, the keyboard's play/pause key works
+- [ ] 4.6 Settings › Voices as 3.7
+
+## 5. Packaging and the voice's release
+
+- [ ] 5.1 The runtime in the DMG, the archives, the `.deb` and both PKGBUILDs; its licence beside the app's — ✓
+  `ci/` containers (Arch, Debian 13, Fedora) install and read the references; size growth recorded in
+  `docs/publishing.md`
+- [ ] 5.2 `voices.forzac.app/ru-xenia-1/`, already served for the iOS app: the licence text and a note beside the files
+  (CC BY-NC-SA 4.0, credit and link, converted by `export.py` with weights unchanged, no commercial use) — ✓ the
+  files' SHA-256 equal the app's table
+- [ ] 5.3 The release workflow builds the runtime per target (or caches it) — ✓ a tag builds all assets
+
+## 6. Words
+
+- [ ] 6.1 Strings in English and Russian (`i18n`): the button, the player's lines, the Voices section, the question on
+  delete, the errors
+- [ ] 6.2 README (features, keys, the voices' folder, the new request), `docs/android-parity.md`
+- [ ] 6.3 The Android repository: `docs/platforms.md` (read aloud on macOS and Linux, free), the site's desktop page,
+  `site/public/llms.txt` (voices' folder, uninstall removes it, troubleshooting a failed download), the privacy policy's
+  paragraph on the voice download
+
+## 7. Checks on hardware
+
+- [ ] 7.1 A Russian novel read for an hour on the Pi 5 and on the M1: no gaps, the position follows, closing and
+  reopening the book continues at the sentence
+- [ ] 7.2 First sound: warm ≤ 1.5 s, cold within 1.5 s + 3 s, on both
+- [ ] 7.3 Idle: paused and closed players use no CPU; networks unloaded 3 minutes after closing
+- [ ] 7.4 Memory on a 4 GB Raspberry Pi (or with the Pi 5 limited to 4 GB): reading aloud works beside the library

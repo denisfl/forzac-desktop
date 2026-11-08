@@ -120,6 +120,15 @@ Decided with the maintainer on 2026-11-05 (`docs/android-parity.md`, recheck aga
 - `hyphenation-languages`: hyphenation patterns for the languages Android hyphenates, each pattern's licence checked
   (T2).
 
+Decided with the maintainer on 2026-11-08: reading aloud, free on the desktop, one model per language chosen for that
+language:
+
+- `read-aloud`: Russian books read aloud by Silero's Xenia voice, the Android app's model (CC BY-NC-SA 4.0, free for a
+  free app), downloaded on first use from `voices.forzac.app`; the player, highlight, media keys. Starts with a
+  spike on the runtime (PyTorch Lite on the three targets). About 3–4 weeks.
+- `voice-en` (draft): English with Kokoro-82M, the model chosen for the Android app's `voice-en` too. Its core
+  part (group 1 of its tasks) is open to contributors; the rest comes after `read-aloud`.
+
 ## From the UX review
 
 [ux-review.md](ux-review.md) (2026-10-20) compared Apple Books, Kindle for Mac, Foliate, KOReader, Readest, Thorium and
