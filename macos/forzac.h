@@ -302,6 +302,21 @@ ForzacSearch *forzac_search(const ForzacBook *book, const char *query);
 const ForzacHit *forzac_search_hits(const ForzacSearch *search, uint32_t *count);
 void forzac_search_free(ForzacSearch *search);
 
+// Reading aloud (read-aloud): at most `limit` sentences of the book from the one holding `from` on, any thread. Note
+// markers, pictures, tables, code and empty lines are skipped, formulas read linearly, long sentences split at
+// punctuation; `[start, end)` is the text a sentence reads (the highlight), `pause_ms` the silence after it (700 after a
+// heading, 400 after a line of verse, 300 after a paragraph).
+typedef struct ForzacSentences ForzacSentences;
+typedef struct {
+    ForzacLocator start;
+    ForzacLocator end;
+    const char *text;
+    uint32_t pause_ms;
+} ForzacSentence;
+ForzacSentences *forzac_sentences(const ForzacBook *book, ForzacLocator from, uint32_t limit);
+const ForzacSentence *forzac_sentences_items(const ForzacSentences *sentences, uint32_t *count);
+void forzac_sentences_free(ForzacSentences *sentences);
+
 // The book's pages (the menu, the foot, the lists): a count made for the current window and settings on the main
 // thread, run on a background one, installed on the main thread (true: the pages' feet changed, draw them again). Until
 // installed, and after a style change, forzac_book_pages is 0. forzac_page draws "N of M" in the foot once installed.

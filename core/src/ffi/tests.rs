@@ -611,3 +611,22 @@ fn a_formulas_polylines_cross_the_abi() {
     assert_eq!((path.count, path.width, path.ink), (2, 1.5, Ink::Link as u8));
     assert_eq!(unsafe { std::slice::from_raw_parts(path.points, 4) }, [1.0, 2.0, 3.0, 4.0]);
 }
+
+#[test]
+fn sentences_through_the_c_functions() {
+    unsafe {
+        let doc = forzac_open(c(book_file().to_str().unwrap()).as_ptr(), std::ptr::null_mut());
+        let book = forzac_book(doc);
+        let start = ForzacLocator { chapter: 0, block: 0, offset: 0 };
+        let sentences = forzac_sentences(book, start, 3);
+        forzac_book_release(book);
+        let mut n = 0;
+        let items = std::slice::from_raw_parts(forzac_sentences_items(sentences, &mut n), n as usize);
+        let texts: Vec<String> = items.iter().map(|s| string(s.text).unwrap()).collect();
+        assert_eq!(texts, ["Сноска, глава, сайт.", "Глава 1", "Говорили, что на набережной появилось новое лицо: дама с собачкой."]);
+        assert_eq!(items.iter().map(|s| s.pause_ms).collect::<Vec<_>>(), [300, 700, 0]);
+        assert_eq!((items[1].start.chapter, items[1].start.block), (1, 0));
+        forzac_sentences_free(sentences);
+        forzac_close(doc);
+    }
+}

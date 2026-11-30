@@ -1554,6 +1554,58 @@ pub unsafe extern "C" fn forzac_search_free(search: *mut Search) {
     }
 }
 
+/// A sentence to read aloud (`read-aloud`): `text` reads `[start, end)` of the book, then `pause_ms` of silence.
+#[repr(C)]
+pub struct ForzacSentence {
+    pub start: ForzacLocator,
+    pub end: ForzacLocator,
+    pub text: *const c_char,
+    pub pause_ms: u32,
+}
+
+/// Sentences, owned by the caller until [`forzac_sentences_free`].
+pub struct Sentences {
+    items: Vec<ForzacSentence>,
+    _strings: Vec<CString>,
+}
+
+/// At most `limit` sentences of `book` from the one holding `from` on ([`crate::speech::sentences`]); any thread. Read
+/// with [`forzac_sentences_items`], freed with [`forzac_sentences_free`].
+///
+/// # Safety
+/// `book` from [`forzac_book`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_sentences(book: *const BookRef, from: ForzacLocator, limit: u32) -> *mut Sentences {
+    let book = &unsafe { &*book }.0;
+    let (mut items, mut strings) = (Vec::new(), Vec::new());
+    for s in crate::speech::sentences(book, from.into()).take(limit as usize) {
+        let text = cstring(&s.text);
+        items.push(ForzacSentence { start: s.start.into(), end: s.end.into(), text: text.as_ptr(), pause_ms: s.pause_ms });
+        strings.push(text);
+    }
+    Box::into_raw(Box::new(Sentences { items, _strings: strings }))
+}
+
+/// The sentences of `sentences`, valid until it is freed.
+///
+/// # Safety
+/// `sentences` from [`forzac_sentences`]; `count` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_sentences_items(sentences: *const Sentences, count: *mut u32) -> *const ForzacSentence {
+    let s = unsafe { &*sentences };
+    unsafe { *count = s.items.len() as u32 };
+    s.items.as_ptr()
+}
+
+/// # Safety
+/// `sentences` from [`forzac_sentences`]; it is invalid afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_sentences_free(sentences: *mut Sentences) {
+    if !sentences.is_null() {
+        drop(unsafe { Box::from_raw(sentences) });
+    }
+}
+
 /// A count of the book's pages for one style, made on the main thread and run on another ([`forzac_count_run`]).
 pub struct Count {
     book: Arc<Book>,

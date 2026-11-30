@@ -12,9 +12,11 @@
 
 ## 2. Core
 
-- [ ] 2.1 Sentences from a `Locator` on, with `Locator` ranges and pauses: notes markers skipped, pictures, tables,
+- [x] 2.1 Sentences from a `Locator` on, with `Locator` ranges and pauses: notes markers skipped, pictures, tables,
   empty lines and code skipped, formulas linear, verse lines, long sentences split at punctuation — ✓ tests ported from
-  the Android app's (`:core:model`) plus FB2, EPUB and Markdown samples
+  the Android app's (`:core:model`) plus FB2, EPUB and Markdown samples — 2026-11-30: `core/src/speech.rs`, the Android
+  tests plus an FB2 and a Markdown sample (no EPUB one: the same blocks); in the C ABI already (`forzac_sentences`),
+  as the iOS app reads it first
 - [ ] 2.2 `russian_numbers`: numbers and Roman numerals in words, inflected — ✓ the Android app's `RussianNumbersTest`
   cases pass
 - [ ] 2.3 The Silero front end (text to ids, stress, homographs, phrases) ported from `SileroText.kt`,

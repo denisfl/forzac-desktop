@@ -24,6 +24,7 @@ pub mod quotes;
 pub mod search;
 pub mod selection;
 pub mod settings;
+pub mod speech;
 pub mod state;
 pub mod stats;
 pub mod sync;
