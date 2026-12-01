@@ -1586,6 +1586,15 @@ pub unsafe extern "C" fn forzac_sentences(book: *const BookRef, from: ForzacLoca
     Box::into_raw(Box::new(Sentences { items, _strings: strings }))
 }
 
+/// Whether the Russian voice reads `book` ([`crate::speech::russian`]); any thread.
+///
+/// # Safety
+/// `book` from [`forzac_book`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_book_russian(book: *const BookRef) -> bool {
+    crate::speech::russian(&unsafe { &*book }.0)
+}
+
 /// The sentences of `sentences`, valid until it is freed.
 ///
 /// # Safety

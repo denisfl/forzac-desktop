@@ -148,3 +148,17 @@ fn a_markdown_list_and_code_block() {
     let u: Vec<Sentence> = sentences(&book, Locator::default()).collect();
     assert_eq!(texts(&u), ["Список:", "Купить хлеб.", "Молоко.", "Конец."]);
 }
+
+#[test]
+fn the_language_named_else_guessed_from_the_text() {
+    let named = |tag: &str| Book { language: Some(tag.into()), ..book(vec![p("The text is English.")]) };
+    assert!(russian(&named("ru")) && russian(&named("ru-RU")) && russian(&named("RU_ru")), "the book's own tag wins");
+    assert!(!russian(&named("en")) && !russian(&named("uk")));
+    let guessed = |text: &str| Book { language: None, ..book(vec![p(text)]) };
+    assert_eq!(language(&guessed("Капитанская дочка, глава первая. Chapter one.")), "ru", "mostly Cyrillic");
+    assert_eq!(language(&guessed("The Captain's Daughter, глава.")), "en", "mostly Latin");
+    assert_eq!(language(&Book { language: Some("  ".into()), ..guessed("Да") }), "ru", "an empty tag is none");
+    let late = format!("{} {}", "a".repeat(2000), "б".repeat(5000));
+    assert_eq!(language(&guessed(&late)), "en", "only the first 2000 letters count");
+    assert!(!russian(&Book { language: Some("ru".into()), ..Book::default() }), "no text to read: a PDF");
+}

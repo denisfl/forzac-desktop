@@ -35,6 +35,36 @@ pub fn sentences(book: &Book, from: Locator) -> impl Iterator<Item = Sentence> +
     })
 }
 
+/// The book's language for a voice, as the Android app's `Book.language()`: the tag it names, else from its text — `ru`
+/// when more than half of its first 2000 letters (in headings and paragraphs) are Cyrillic, otherwise `en`.
+pub fn language(book: &Book) -> String {
+    if let Some(tag) = book.language.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        return tag.to_string();
+    }
+    let (mut letters, mut cyrillic) = (0, 0);
+    let texts = book.chapters.iter().flat_map(|c| &c.blocks).filter_map(|b| match b {
+        Block::Heading { text, .. } | Block::Paragraph { text, .. } => Some(&text.text),
+        _ => None,
+    });
+    'texts: for text in texts {
+        for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+            letters += 1;
+            if ('\u{400}'..='\u{4FF}').contains(&ch) {
+                cyrillic += 1;
+            }
+            if letters >= 2000 {
+                break 'texts;
+            }
+        }
+    }
+    if letters > 0 && cyrillic * 2 > letters { "ru" } else { "en" }.to_string()
+}
+
+/// Read by the Russian voice: a book of text (not a PDF or picture pages) in Russian ([`language`]).
+pub fn russian(book: &Book) -> bool {
+    !book.chapters.is_empty() && language(book).split(['-', '_']).next().is_some_and(|l| l.eq_ignore_ascii_case("ru"))
+}
+
 fn block_sentences(book: &Book, c: usize, b: usize, block: &Block) -> Vec<Sentence> {
     let at = |offset| Locator { chapter: c, block: b, offset };
     let (styled, pause) = match block {

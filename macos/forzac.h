@@ -316,6 +316,9 @@ typedef struct {
 ForzacSentences *forzac_sentences(const ForzacBook *book, ForzacLocator from, uint32_t limit);
 const ForzacSentence *forzac_sentences_items(const ForzacSentences *sentences, uint32_t *count);
 void forzac_sentences_free(ForzacSentences *sentences);
+// Whether the Russian voice reads the book: a book of text in Russian (its language tag, else more than half of its
+// first 2000 letters Cyrillic, as Android's Book.language()); any thread.
+bool forzac_book_russian(const ForzacBook *book);
 
 // The book's pages (the menu, the foot, the lists): a count made for the current window and settings on the main
 // thread, run on a background one, installed on the main thread (true: the pages' feet changed, draw them again). Until
