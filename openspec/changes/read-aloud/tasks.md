@@ -2,11 +2,15 @@
 
 - [ ] 1.1 PyTorch Lite 2.1 (lite interpreter, static, no Python) built for macOS arm64; `tts.ptl`, `accentor.ptl`,
   `homosolver.ptl` from the Android app's export run from a Rust example through a C++ shim — ✓ the 30 references:
-  correlation ≥ 0.99 with Python's sound; RTF and load time on the M1
+  correlation ≥ 0.99 with Python's sound; RTF and load time on the M1 — 2026-12-23: built (`scripts/pytorch-macos.sh`)
+  and run (`core/examples/silero`, feature `silero`): 1.00000 on 30 of 30, stress and homographs as in Python; on an
+  M2 Max RTF 0.026, load 0.6 s (design, decision 2). Open: the same numbers on the M1 itself
 - [ ] 1.2 The same for Linux aarch64 and x86_64 (built in `ci/` containers) — ✓ the references pass on the Pi 5 and in
   an x86_64 container; the x86_64 build's CPU requirements (AVX2) written down
 - [ ] 1.3 Measurements on hardware — ✓ RTF ≤ 0.33 and first sentence ≤ 1.5 s with the networks loaded on the Pi 5 and
-  the M1; library size per target ≤ 25 MB; memory while loaded
+  the M1; library size per target ≤ 25 MB; memory while loaded — 2026-12-23, macOS on an M2 Max, not the M1: RTF and
+  first sentence within the budgets, 293 MB while loaded; **the size is over: +29.9 MB**, +25.8 MB with only the
+  networks' operators (design, decision 2). Open: the M1, the Pi 5
 - [ ] 1.4 The decision in design.md, decision 2 — ✓ chosen runtime and why; if not PyTorch Lite, this task list is
   updated before group 2
 

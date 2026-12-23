@@ -21,3 +21,14 @@ resvg = { version = "0.49.0", default-features = false, features = ["raster-imag
 sha2 = "0.11.1"
 zip = { version = "9.0.3", default-features = false, features = ["deflate"] }
 
+[build-dependencies]
+cc = { version = "1.2", optional = true }
+
+[features]
+# Silero's networks on PyTorch Lite for examples/silero (read-aloud, the runtime spike): build.rs needs PYTORCH_LITE, the
+# folder scripts/pytorch-macos.sh prints. Off by default: nothing else needs PyTorch.
+silero = ["dep:cc"]
+
+[[example]]
+name = "silero"
+required-features = ["silero"]
