@@ -135,6 +135,7 @@ fn stresses_by_the_network() {
 #[test]
 fn stresses_by_the_exceptions() {
     assert_eq!(small().accentuate("гомер алена", &mut Fake::default()), "гом+ер ал+ёна");
+    assert_eq!(small().accentuate("…гомер –алена", &mut Fake::default()), "…гом+ер –ал+ёна", "a mark glued before the word");
 }
 
 #[test]

@@ -245,6 +245,9 @@ pub(super) fn clean(text: &str, start: bool) -> String {
 
 /// `marked` when the token has its stress: then only "ё" is restored, under it.
 fn by_exception(token: &str, at: usize, yo: Option<usize>, marked: bool) -> String {
+    // The dictionary counts from the word's first letter, and a mark may stand before it: "…гомер".
+    let start = token.chars().take_while(|&c| c != '+' && !c.is_alphabetic()).count();
+    let (at, yo) = (at + start, yo.map(|yo| yo + start));
     let marks: Vec<usize> = token.chars().enumerate().filter(|(_, c)| *c == '+').map(|(i, _)| i).collect();
     let mut out: Vec<char> = token.chars().filter(|&c| c != '+').collect();
     // The model looks for the mark one place further than it stands before the "е".

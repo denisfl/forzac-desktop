@@ -89,6 +89,13 @@ fn a_wrong_roman_number_stays() {
 }
 
 #[test]
+fn a_noun_after_a_range_means_years() {
+    assert_eq!(expand("3000–4000 гг."), "трёхтысячного – четырёхтысячного годов");
+    assert_eq!(expand("1200–1100 гг. до н. э."), "тысяча двухсотого – тысяча сотого годов до н. э.");
+    assert_eq!(expand("в 1200–1100 годах"), "в тысяча двухсотом – тысяча сотом годах");
+}
+
+#[test]
 fn a_few_grams_are_not_a_year() {
     assert_eq!(expand("5 г."), "пять г.");
 }

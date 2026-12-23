@@ -41,7 +41,8 @@ fn year_range(t: &[char], at: usize) -> Option<(usize, String)> {
         noun = found;
         end = after + found.chars().count();
     }
-    let years = (1000..=2100).contains(&a) && (1000..=2100).contains(&b) && a < b;
+    // A noun means years outside these bounds too: "3000–4000 гг.", "1200–1100 гг. до н. э.".
+    let years = !noun.is_empty() || ((1000..=2100).contains(&a) && (1000..=2100).contains(&b) && a < b);
     // "1000–2000 рублей" are not years: a word follows a range without "гг.".
     let word_after = t.get(spaces(t, end)).is_some_and(|c| c.is_alphabetic());
     if !years || (noun.is_empty() && word_after) {
