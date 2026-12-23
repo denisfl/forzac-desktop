@@ -240,6 +240,20 @@ final class Reader: NSObject, NSWindowDelegate {
         window.makeFirstResponder(view)
     }
 
+    /// What the library's book menu asks of the window.
+    func opened(_ then: OpenedBook) {
+        switch then {
+        case .place: break
+        case .start:
+            // A window opened just now is there already.
+            let at = view.locator
+            if (at.chapter, at.block, at.offset) != (0, 0, 0) { view.go(to: ForzacLocator(chapter: 0, block: 0, offset: 0)) }
+        case .highlights:
+            closePanels()
+            run(.highlights)
+        }
+    }
+
     func run(_ command: Command) {
         if case .menu = command {} else { bar.hide() }
         switch command {
@@ -542,8 +556,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Opens the book at `path`, wherever it is: copied into the Books folder first, on the background queue
-    /// (`books-folder`). Measurement runs open the file where it is.
-    func openBook(_ path: String) {
+    /// (`books-folder`); then does `then` in its window. Measurement runs open the file where it is.
+    func openBook(_ path: String, then: OpenedBook = .place) {
         guard worker != nil else { open(path); return }
         guard !importing.contains(path) else { return }
         importing.insert(path)
@@ -561,7 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 self.importing.remove(path)
                 if let state = self.state { forzac_state_reload(state) }
-                if let copy { self.open(copy) } else { self.cannotOpen(path, error) }
+                if let copy { self.open(copy, then: then) } else { self.cannotOpen(path, error) }
             }
         }
     }
@@ -592,18 +606,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    func open(_ path: String, chapter: UInt32? = nil) -> Reader? {
+    func open(_ path: String, chapter: UInt32? = nil, then: OpenedBook = .place) -> Reader? {
         if forzac_path_is_pdf(path) {
-            openPaged(path)
+            let reader = openPaged(path)
+            if then == .start { reader?.goToStart() }
             return nil
         }
         if let reader = readers.first(where: { $0.path == path }) {
             reader.window.makeKeyAndOrderFront(nil)
+            reader.opened(then)
             return reader
         }
         guard let reader = Reader(path: path, state: state, chapter: chapter) else {
             if Reader.openError == Reader.pictureBook {
-                openPaged(path)
+                let reader = openPaged(path)
+                if then == .start { reader?.goToStart() }
                 return nil
             }
             cannotOpen(path, Reader.openError)
@@ -620,6 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         readers.append(reader)
         reader.show()
+        reader.opened(then)
         library?.window.close()
         return reader
     }
@@ -670,7 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.showingLibrary = false
                 forzac_state_reload(state)
                 if !self.readers.isEmpty { self.synced(moved) }
-                let library = LibraryWindow(state: state, books: books, folder: folder, remembersFrame: !measuring) { [weak self] path in self?.openBook(path) }
+                let library = LibraryWindow(state: state, books: books, folder: folder, remembersFrame: !measuring) { [weak self] path, then in self?.openBook(path, then: then) }
                 self.library = library
                 library.onAddFolder = { [weak self] path in self?.importFolder(path) }
                 library.onChangeFolder = { [weak self] path, move in self?.changeBooksFolder(to: path, moving: move) }

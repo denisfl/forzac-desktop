@@ -69,12 +69,15 @@ enum Thumb {
     case generated
 }
 
+/// What a book opened from the library shows: where it was left, its start ("Read again"), or its highlights over it.
+enum OpenedBook { case place, start, highlights }
+
 /// A book of the library, from the Books folder and the reading state.
 struct LibraryBook {
     let id, path, title, authors: String
-    let progress: Float
+    var progress: Float
     /// False for a book in the folder never opened.
-    let opened: Bool
+    var opened: Bool
     /// Empty when not in a series.
     var series = ""
     /// The number in the series; negative when none.
@@ -555,7 +558,7 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
     let window: NSWindow
     private(set) var palette: Palette
     private let state: OpaquePointer
-    private let open: (String) -> Void
+    private let open: (String, OpenedBook) -> Void
     /// The Books folder, when it could be made.
     private var folder: String?
     private let remembersFrame: Bool
@@ -614,7 +617,7 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
 
     /// The library of `books` (`forzac_library_books`) in the Books `folder`; it opens where and as large as it was
     /// left when it `remembersFrame` (not in measurement runs).
-    init(state: OpaquePointer, books: [LibraryBook], folder: String?, remembersFrame: Bool, open: @escaping (String) -> Void) {
+    init(state: OpaquePointer, books: [LibraryBook], folder: String?, remembersFrame: Bool, open: @escaping (String, OpenedBook) -> Void) {
         self.state = state
         self.remembersFrame = remembersFrame
         self.open = open
@@ -697,7 +700,7 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
         container.onResize = { [weak self] in self?.relayout() }
         container.onDrop = { [weak self] urls in
             for url in urls {
-                if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { self?.onAddFolder?(url.path) } else { self?.open(url.path) }
+                if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { self?.onAddFolder?(url.path) } else { self?.open(url.path, .place) }
             }
         }
         stats.onEscape = { [weak self] in self?.show(section: 0) }
@@ -1000,7 +1003,7 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
         content.scroll(.zero)
     }
 
-    /// The book's menu at its "⋯": "About the book", "Remove from library".
+    /// The book's menu at its "⋯", from "About the book" to "Remove from library".
     private func menu(_ book: Int, at item: LibraryItem) {
         let menu = NSMenu()
         let about = NSMenuItem(title: tr("About the book"), action: #selector(menuAbout(_:)), keyEquivalent: "")
@@ -1025,7 +1028,15 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
         shelf.submenu = shelves
         let kindle = NSMenuItem(title: tr("Send to Kindle"), action: #selector(menuKindle(_:)), keyEquivalent: "")
         let remove = NSMenuItem(title: tr("Remove from library"), action: #selector(menuRemove(_:)), keyEquivalent: "")
-        for i in [about, edit, shelf, kindle, remove] {
+        let b = books[book]
+        var items = [about, edit, shelf]
+        // A PDF has neither (`pdf-reading`).
+        if URL(fileURLWithPath: b.path).pathExtension.lowercased() != "pdf" {
+            items.append(NSMenuItem(title: tr("Highlights and bookmarks"), action: #selector(menuHighlights(_:)), keyEquivalent: ""))
+        }
+        if b.progress < 0.999 { items.append(NSMenuItem(title: tr("Mark as finished"), action: #selector(menuFinished(_:)), keyEquivalent: "")) }
+        if b.opened { items.append(NSMenuItem(title: tr("Read again"), action: #selector(menuRestart(_:)), keyEquivalent: "")) }
+        for i in items + [kindle, remove] {
             i.target = i === shelf ? nil : self
             i.tag = book
             menu.addItem(i)
@@ -1035,6 +1046,23 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
 
     @objc private func menuAbout(_ sender: NSMenuItem) { showAbout(sender.tag) }
     @objc private func menuRemove(_ sender: NSMenuItem) { ask(sender.tag) }
+    @objc private func menuHighlights(_ sender: NSMenuItem) { openBook(sender.tag, then: .highlights) }
+
+    /// "Mark as finished": the book reads 100 % and is in the reading log; its place stays.
+    @objc private func menuFinished(_ sender: NSMenuItem) {
+        guard sender.tag < books.count else { return }
+        let b = books[sender.tag]
+        guard forzac_state_mark_finished(state, b.id, b.path, b.title, b.authors) else { fputs("cannot save the reading state\n", stderr); return }
+        (books[sender.tag].progress, books[sender.tag].opened) = (1, true)
+        rebuild()
+    }
+
+    /// "Read again": the book's place is its start, and it opens there.
+    @objc private func menuRestart(_ sender: NSMenuItem) {
+        guard sender.tag < books.count else { return }
+        guard forzac_state_restart(state, books[sender.tag].id) else { fputs("cannot save the reading state\n", stderr); return }
+        openBook(sender.tag, then: .start)
+    }
 
     @objc private func menuKindle(_ sender: NSMenuItem) {
         guard sender.tag < books.count else { return }
@@ -1300,9 +1328,9 @@ final class LibraryWindow: NSObject, NSSearchFieldDelegate, NSWindowDelegate, NS
         select(Int(forzac_library_step(sizes, UInt32(sizes.count / 2), UInt32(selected), Int32(dx), Int32(dy))))
     }
 
-    private func openBook(_ book: Int) {
+    private func openBook(_ book: Int, then: OpenedBook = .place) {
         guard book < books.count else { return }
-        open(books[book].path)
+        open(books[book].path, then)
     }
 
     private func chooseFile() { (NSApp.delegate as? AppDelegate)?.openDocument(nil) }

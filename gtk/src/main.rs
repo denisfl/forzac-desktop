@@ -221,7 +221,7 @@ fn main() -> glib::ExitCode {
     app.connect_open(move |app, files, _| {
         for file in files {
             if let Some(path) = file.path() {
-                open_book(app, &path, &opts, &st, |_| {});
+                open_book(app, &path, None, &opts, &st, |_| {});
             }
         }
     });
@@ -323,8 +323,16 @@ fn has_book_window() -> bool {
 }
 
 /// Opens the book at `path`, wherever it is: copied into the Books folder first, off the main thread (`books-folder`),
-/// then in a window of its own; `done` learns whether it opened. Measurement runs open the file where it is.
-fn open_book(app: &gtk::Application, path: &Path, options: &Options, store: &SharedStore, done: impl FnOnce(bool) + 'static) {
+/// then in a window of its own, where it does `then` (an action of the window: "book.start", "book.highlights"); `done`
+/// learns whether it opened. Measurement runs open the file where it is.
+fn open_book(
+    app: &gtk::Application,
+    path: &Path,
+    then: Option<&'static str>,
+    options: &Options,
+    store: &SharedStore,
+    done: impl FnOnce(bool) + 'static,
+) {
     if options.stateless() {
         done(open_window(app, path, options, store));
         return;
@@ -354,7 +362,18 @@ fn open_book(app: &gtk::Application, path: &Path, options: &Options, store: &Sha
         IMPORTING.with(|i| i.borrow_mut().retain(|p| *p != path));
         store.borrow_mut().reload();
         let opened = match copied {
-            Ok(copy) => open_window(&app, &copy, &options, &store),
+            Ok(copy) => {
+                let opened = open_window(&app, &copy, &options, &store);
+                if let (true, Some(action)) = (opened, then) {
+                    let path = copy.canonicalize().unwrap_or(copy);
+                    let window = WINDOWS.with(|w| w.borrow().iter().find(|(p, _)| *p == path).and_then(|(_, w)| open_book_window(w)));
+                    if let Some(window) = window {
+                        // Nothing happens in a window without it (a PDF has no highlights).
+                        let _ = WidgetExt::activate_action(&window, action, None);
+                    }
+                }
+                opened
+            }
             Err(e) => {
                 cannot_open(&app, &path, e, &options, &store);
                 false
@@ -613,6 +632,25 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
             }
         ),
     );
+    // What the library's book menu asks of the window (`open_book`).
+    let actions = gio::SimpleActionGroup::new();
+    let start = gio::SimpleAction::new("start", None);
+    let v = view.downgrade();
+    start.connect_activate(move |_, _| {
+        // A window opened just now is there already.
+        if let Some(v) = v.upgrade().filter(|v| v.locator() != Locator::default()) {
+            v.go_to(Locator::default());
+        }
+    });
+    actions.add_action(&start);
+    let highlights = gio::SimpleAction::new("highlights", None);
+    let (open, close) = (open_contents.clone(), close_panels.clone());
+    highlights.connect_activate(move |_, _| {
+        close();
+        open(panels::Tab::Highlights);
+    });
+    actions.add_action(&highlights);
+    window.insert_action_group("book", Some(&actions));
     view.add_controller(shortcuts(
         &view,
         &help,
@@ -1150,11 +1188,11 @@ fn library_window(app: &gtk::Application, options: &Options, store: &SharedStore
         let theme = Settings::load(&store.borrow()).theme_index(appearance::dark());
         panels::set_theme(theme);
         let window: Rc<RefCell<Option<glib::WeakRef<gtk::ApplicationWindow>>>> = Rc::default();
-        let open: Rc<dyn Fn(&Path)> = {
+        let open: library::OnOpen = {
             let (app, options, store, window) = (app.clone(), options.clone(), store.clone(), window.clone());
-            Rc::new(move |path| {
+            Rc::new(move |path, then| {
                 let window = window.clone();
-                open_book(&app, path, &options, &store, move |opened| {
+                open_book(&app, path, then, &options, &store, move |opened| {
                     if opened && let Some(w) = window.borrow().as_ref().and_then(|w| w.upgrade()) {
                         w.close();
                     }

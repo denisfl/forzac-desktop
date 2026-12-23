@@ -172,6 +172,7 @@ uint32_t forzac_page_of(ForzacDocument *doc, ForzacLocator at);
 void forzac_metrics(const ForzacDocument *doc, float *margin_top, float *line_height);
 // The bookmark ribbon's centre and the left edge of the corner (in the top margin) where a click toggles a bookmark.
 void forzac_ribbon(const ForzacDocument *doc, float *centre, float *corner);
+float forzac_slot_ribbon_width(const ForzacDocument *doc); // in "Scroll", wholly in the right margin
 // "Scroll": a chapter as one continuous column (y from the top of the text).
 float forzac_flow_height(ForzacDocument *doc, uint32_t chapter);
 ForzacPage forzac_flow(ForzacDocument *doc, uint32_t chapter, float y0, float y1);
@@ -333,6 +334,8 @@ void forzac_count_free(ForzacCount *count);
 uint32_t forzac_book_pages(const ForzacDocument *doc);
 uint32_t forzac_book_page_of(const ForzacDocument *doc, ForzacLocator at);   // from 0
 ForzacLocator forzac_book_page_start(const ForzacDocument *doc, uint32_t page);
+// Whether two places are on one page or on neighbouring ones (in a spread, screens of two pages).
+bool forzac_near(ForzacDocument *doc, ForzacLocator a, ForzacLocator b, bool spread);
 // The book page of each chapter's first page; valid until the next call.
 const uint32_t *forzac_chapter_starts(ForzacDocument *doc, uint32_t *count);
 // The section `at` is in, else the book's title (valid until the next string); minutes left in its chapter.
@@ -385,6 +388,10 @@ bool forzac_state_save_position(ForzacState *state, const ForzacDocument *doc, F
 const ForzacRecent *forzac_state_recent(ForzacState *state, uint32_t n, uint32_t *count);
 // Removes the book from the library (its bookmarks and highlights stay).
 bool forzac_state_forget(ForzacState *state, const char *id);
+// "Mark as finished": 100 % read and in the reading log; the place stays.
+bool forzac_state_mark_finished(ForzacState *state, const char *id, const char *path, const char *title, const char *authors);
+// "Read again": the book's place is its start; the reading log stays.
+bool forzac_state_restart(ForzacState *state, const char *id);
 // Reads the file again after another handle wrote it.
 void forzac_state_reload(ForzacState *state);
 

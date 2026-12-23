@@ -748,6 +748,15 @@ pub unsafe extern "C" fn forzac_ribbon(doc: *const Document, centre: *mut f32, c
     }
 }
 
+/// The ribbon's width in "Scroll" (`PageStyle::slot_ribbon_width`).
+///
+/// # Safety
+/// `doc` must come from [`forzac_open`] after [`forzac_paginate`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_slot_ribbon_width(doc: *const Document) -> f32 {
+    unsafe { &*doc }.style.map_or(16.0, |s| s.slot_ribbon_width())
+}
+
 /// The height of `chapter` as one continuous column ("Scroll"), without the page margins.
 ///
 /// # Safety
@@ -1717,6 +1726,20 @@ pub unsafe extern "C" fn forzac_book_page_of(doc: *const Document, at: ForzacLoc
     unsafe { &*doc }.book_pages().map_or(0, |p| p.page_of(at.into()) as u32)
 }
 
+/// Whether `a` and `b` lie on one page or on neighbouring ones (in a `spread`, screens of two pages): a jump between
+/// them needs no "← Back" pill. Before the book's pages are counted only two places in one chapter can be near.
+///
+/// # Safety
+/// `doc` must come from [`forzac_open`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_near(doc: *mut Document, a: ForzacLocator, b: ForzacLocator, spread: bool) -> bool {
+    let (doc, a, b) = (unsafe { &mut *doc }, a.into(), b.into());
+    if let Some(pages) = doc.book_pages() {
+        return pages.near(a, b, spread);
+    }
+    a.chapter == b.chapter && doc.layout(a.chapter).is_some_and(|l| l.near(a, b, spread))
+}
+
 /// Where book page `page` (from 0) starts.
 ///
 /// # Safety
@@ -2407,6 +2430,36 @@ pub unsafe extern "C" fn forzac_library_books(state: *mut State, count: *mut u32
 pub unsafe extern "C" fn forzac_state_forget(state: *mut State, id: *const c_char) -> bool {
     let state = unsafe { &mut *state };
     state.store.forget(&unsafe { str(id) }).is_ok()
+}
+
+/// "Mark as finished" in the library (`Store::mark_finished`), in the reading log too; false when a file cannot be
+/// written.
+///
+/// # Safety
+/// `state` from [`forzac_state_open`]; the strings valid and NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_state_mark_finished(
+    state: *mut State,
+    id: *const c_char,
+    path: *const c_char,
+    title: *const c_char,
+    authors: *const c_char,
+) -> bool {
+    let state = unsafe { &mut *state };
+    let [id, path, title, authors] = unsafe { [str(id), str(path), str(title), str(authors)] }.map(|s| s.into_owned());
+    let entry = crate::state::Entry { id, path: path.into(), title, authors, ..Default::default() };
+    state.store.mark_finished(&entry).is_ok()
+        && crate::log::finish_book(&state.store, &entry.id, &entry.title, &entry.authors, crate::sync::now()).is_ok()
+}
+
+/// "Read again" in the library (`Store::restart`); false when the file cannot be written.
+///
+/// # Safety
+/// `state` from [`forzac_state_open`]; `id` a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forzac_state_restart(state: *mut State, id: *const c_char) -> bool {
+    let state = unsafe { &mut *state };
+    state.store.restart(&unsafe { str(id) }).is_ok()
 }
 
 /// Where the latest release is asked for (`update::RELEASES`); valid for good.

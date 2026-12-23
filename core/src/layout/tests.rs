@@ -499,6 +499,15 @@ fn book_pages_are_the_chapters_pages() {
     assert_eq!(pages.page_of(mid), chapters[0].pages.len() + 2);
     assert_eq!(pages.page_of(Locator { chapter: 9, ..Locator::default() }), pages.total() - 1);
     assert_eq!(pages.start(10_000), chapters[2].page_start(0));
+    // Near: the same or the neighbouring page, across a chapter's end too, either way round.
+    let (one, two) = (&chapters[0], &chapters[1]);
+    let last = one.page_start(one.pages.len() - 1);
+    assert!(pages.near(mid, two.page_start(2), false) && pages.near(two.page_start(3), mid, false));
+    assert!(!pages.near(mid, two.page_start(4), false) && !pages.near(two.page_start(0), mid, false));
+    assert!(pages.near(last, two.page_start(0), false) && pages.near(two.page_start(0), last, false));
+    assert!(!pages.near(last, two.page_start(1), false) && pages.near(last, two.page_start(1), true));
+    assert!(!pages.near(last, chapters[2].page_start(0), false));
+    assert!(two.near(two.page_start(0), two.page_start(3), true) && !two.near(two.page_start(0), two.page_start(2), false));
     // A stopped count gives nothing; a count waits while the reader moves.
     let control = CountControl::default();
     control.stop();

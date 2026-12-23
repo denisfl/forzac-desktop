@@ -103,6 +103,11 @@ impl PageStyle {
         let right = self.width - self.margin_h;
         (right + (self.margin_h / 2.0).min(40.0), right - 44.0)
     }
+
+    /// The ribbon's width in "Scroll", wholly in the right margin: 16 px, narrower in a narrow margin, at least 8 px.
+    pub fn slot_ribbon_width(&self) -> f32 {
+        (self.margin_h - 4.0).clamp(8.0, 16.0)
+    }
 }
 
 /// Which theme colour a run is drawn in; the shell maps it, so typesetting does not depend on the theme.

@@ -291,19 +291,24 @@ pub fn append(store: &mut Store, book: &str, sums: &[Sum], now: u64) -> io::Resu
 /// Records that `book` (its edited title and authors, if any) was finished at `now`, unless it was finished less than
 /// 30 days before on any device.
 pub fn finish(store: &Store, book: &Book, now: u64) -> io::Result<()> {
-    let recent = |log: &Log| log.finishes.iter().any(|f| f.book == book.id && f.time + SAME_READING > now);
+    finish_book(store, &book.id, &book.title, &book.authors.join(", "), now)
+}
+
+/// [`finish`] for a book known by its `id`, `title` and `authors` only (the library's).
+pub fn finish_book(store: &Store, id: &str, title: &str, authors: &str, now: u64) -> io::Result<()> {
+    let recent = |log: &Log| log.finishes.iter().any(|f| f.book == id && f.time + SAME_READING > now);
     if load(store).is_ok_and(|log| recent(&log)) {
         return Ok(());
     }
-    let edits = store.edits_of(&book.id);
+    let edits = store.edits_of(id);
     change(store, |log| {
         if !recent(log) {
             log.add_finish(Finish {
-                book: book.id.clone(),
+                book: id.to_owned(),
                 time: now,
-                title: edits.title.unwrap_or_else(|| book.title.clone()),
-                authors: edits.authors.unwrap_or_else(|| book.authors.join(", ")),
-                started: log.first.get(&book.id).copied(),
+                title: edits.title.unwrap_or_else(|| title.to_owned()),
+                authors: edits.authors.unwrap_or_else(|| authors.to_owned()),
+                started: log.first.get(id).copied(),
                 approximate: false,
             });
         }

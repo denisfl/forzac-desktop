@@ -105,6 +105,12 @@ impl ChapterLayout {
         (0..self.pages.len()).rev().find(|&i| self.page_start(i) <= at).unwrap_or(0)
     }
 
+    /// Whether two places of the chapter lie on one page or on neighbouring ones, as [`super::BookPages::near`].
+    pub fn near(&self, a: Locator, b: Locator, spread: bool) -> bool {
+        let screen = |at| self.page_of(at) / if spread { 2 } else { 1 };
+        screen(a).abs_diff(screen(b)) <= 1
+    }
+
     /// How far into the book page `i` starts, 0 to 1.
     pub fn progress(&self, i: usize) -> f32 {
         let p = &self.position;

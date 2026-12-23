@@ -23,9 +23,10 @@ private let pillLabel = tr("← Back · ⌃O")
 /// The bookmark ribbon (Android's): width, length below the window's top edge, the part tucked above it, the
 /// swallowtail's depth; bordeaux on light and on dark themes.
 private let ribbonWidth: CGFloat = 16
-private let ribbonLength: CGFloat = 44
+let ribbonLength: CGFloat = 44
 private let ribbonTuck: CGFloat = 12
 private let ribbonTail: CGFloat = ribbonWidth * 0.5625
+let (ribbonLight, ribbonDark): (UInt32, UInt32) = (0x8E2F2A, 0xB5483F)
 
 final class PageView: NSView {
     let doc: OpaquePointer
@@ -95,6 +96,11 @@ final class PageView: NSView {
     private var bookmarks: [ForzacLocator] = []
     private let ribbon = CAShapeLayer()
     private let previousRibbon = CAShapeLayer()
+    /// "Scroll": the ribbons hanging from the marked lines, by line, in a layer over the tiles.
+    private var slots: [SlotKey: SlotRibbon] = [:]
+    private let slotLayer = CALayer()
+    /// The bookmarks were changed on the page: their ribbons slide.
+    private var slotsSlide = false
     /// The bookmarks changed (to save them).
     var onBookmarks: (() -> Void)?
 
@@ -170,6 +176,7 @@ final class PageView: NSView {
         }
         focusLayer.actions = ["sublayers": NSNull(), "contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
         layer!.addSublayer(focusLayer)
+        layer!.addSublayer(slotLayer)
         endLayer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
         endLayer.isHidden = true
         layer!.insertSublayer(endLayer, below: focusLayer)
@@ -470,10 +477,18 @@ final class PageView: NSView {
         onMoved?()
     }
 
-    /// Goes to `at` (a contents entry, a link); `remember` keeps the place left for `⌃O`.
+    /// Whether `at` is on the page (or spread) shown or a neighbouring one; in "Scroll", within a window's height.
+    private func near(_ at: ForzacLocator) -> Bool {
+        if !scrolling { return forzac_near(doc, locator, at, spread) }
+        return at.chapter == locator.chapter && abs(forzac_flow_y(doc, at) - forzac_flow_y(doc, locator)) <= Float(bounds.height)
+    }
+
+    /// Goes to `at` (a contents entry, a link); `remember` keeps the place left for `⌃O`, when it is farther than the
+    /// neighbouring page.
     func go(to at: ForzacLocator, remember: Bool = true) {
         dismissSelection()
-        if remember {
+        // Nowhere to return from the same or the neighbouring page: the way back stays as it was.
+        if remember && !near(at) {
             back.append(locator)
             if back.count > 50 { back.removeFirst() }
             pill = (at, 0)
@@ -717,7 +732,7 @@ final class PageView: NSView {
         // The end screen after the last chapter's column, when it reaches into the window.
         let count = forzac_chapter_count(doc)
         var top = -offset.rounded()
-        for c in chapter..<count { top += CGFloat(forzac_flow_height(doc, c)) + (c + 1 < count ? gap : 0) }
+        for c in chapter..<count where top < h { top += CGFloat(forzac_flow_height(doc, c)) + (c + 1 < count ? gap : 0) }
         if top < h, let img = endPage() {
             endLayer.contents = img
             endLayer.contentsScale = scale
@@ -844,6 +859,7 @@ final class PageView: NSView {
     func toggleBookmark() {
         guard let (from, to) = shownRange() else { return }
         let set = forzac_bookmark_toggle(doc, from, to)
+        if scrolling { return slideSlots() }
         reloadBookmarks()
         onBookmarks?()
         let rest = ribbon.position.y
@@ -877,6 +893,64 @@ final class PageView: NSView {
         }
     }
 
+    /// "Scroll": takes the changed bookmarks; the new ones' ribbons slide out of their slots, the removed ones' back in.
+    private func slideSlots() {
+        slotsSlide = true
+        reloadBookmarks()
+        slotsSlide = false
+        onBookmarks?()
+    }
+
+    /// "Scroll": hangs a ribbon from every marked line on screen, one for the bookmarks of one line.
+    private func placeSlots() {
+        var marked = Set<SlotKey>()
+        var tops: [UInt32: CGFloat] = [:]
+        if scrolling && !(bookmarks.isEmpty && slots.isEmpty) {
+            var (c, top) = (chapter, -offset.rounded())
+            while top < bounds.height && c < forzac_chapter_count(doc) {
+                for m in bookmarks where m.chapter == c { marked.insert(SlotKey(chapter: c, y: forzac_flow_y(doc, m))) }
+                tops[c] = top
+                top += CGFloat(forzac_flow_height(doc, c)) + gap
+                c += 1
+            }
+        }
+        for key in marked where slots[key]?.marked != true {
+            let slot = slots[key] ?? SlotRibbon()
+            if slot.superlayer == nil { slotLayer.addSublayer(slot) }
+            slots[key] = slot
+            slot.set(marked: true, animated: slotsSlide)
+        }
+        var centre: Float = 0, corner: Float = 0
+        forzac_ribbon(doc, &centre, &corner)
+        for (key, slot) in slots {
+            guard let top = tops[key.chapter], marked.contains(key) || slotsSlide || !slot.marked else {
+                slot.removeFromSuperlayer()
+                slots[key] = nil
+                continue
+            }
+            slot.hang(x: CGFloat(centre), y: bounds.height - top - CGFloat(key.y), width: CGFloat(forzac_slot_ribbon_width(doc)), dark: palette.paper < 0x808080)
+            if !marked.contains(key) && slot.marked {
+                slot.set(marked: false, animated: true) { [weak self, weak slot] in
+                    guard let self, let slot, !slot.marked else { return }
+                    slot.removeFromSuperlayer()
+                    if self.slots[key] === slot { self.slots[key] = nil }
+                }
+            }
+        }
+    }
+
+    /// "Scroll": a click at `p` (y down) on a ribbon, from its slot down to its tail across the margin, removes its line's
+    /// bookmarks; false when none is there.
+    private func clickSlot(_ p: CGPoint) -> Bool {
+        let y = bounds.height - p.y
+        guard scrolling, let (key, _) = slots.first(where: { _, s in
+            s.marked && p.x >= s.frame.midX - 20 && y <= s.frame.maxY && y >= s.frame.maxY - ribbonLength - 4
+        }) else { return false }
+        for m in bookmarks where m.chapter == key.chapter && forzac_flow_y(doc, m) == key.y { forzac_bookmark_remove(doc, m) }
+        slideSlots()
+        return true
+    }
+
     /// Removes the bookmark at `at` (from the list), without animation.
     func removeBookmark(_ at: ForzacLocator) {
         forzac_bookmark_remove(doc, at)
@@ -884,15 +958,23 @@ final class PageView: NSView {
         onBookmarks?()
     }
 
-    /// The right edge of the ribbon of the page (or spread) shown, nil when it has no bookmark (the reading bar).
-    var ribbonRight: CGFloat? { shownMarked ? ribbon.frame.maxX : nil }
+    /// The right edge of the ribbon of the page (or spread) shown, nil when it has no bookmark (the reading bar); in
+    /// "Scroll" the ribbons hang below the bar.
+    var ribbonRight: CGFloat? { !scrolling && shownMarked ? ribbon.frame.maxX : nil }
 
     /// Shows the current page's ribbon when it is marked, in the theme's colour, beside the text.
     private func updateRibbon() {
-        // On a spread over the right page, in its outer margin: never in the gutter.
-        ribbonDx = shownPages(page).last!.1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        placeSlots()
+        if scrolling {
+            ribbon.isHidden = true
+            ribbon.removeAllAnimations()
+            CATransaction.commit()
+            return
+        }
+        // On a spread over the right page, in its outer margin: never in the gutter.
+        ribbonDx = shownPages(page).last!.1
         placeRibbon(ribbon, dx: ribbonDx)
         // A ribbon going up stays until it is gone; one dropping goes with its page.
         if ribbon.animation(forKey: "rise") == nil { ribbon.isHidden = !shownMarked }
@@ -915,7 +997,7 @@ final class PageView: NSView {
         path.closeSubpath()
         r.path = path
         r.shadowPath = path
-        r.fillColor = color(palette.paper < 0x808080 ? 0xB5483F : 0x8E2F2A)
+        r.fillColor = color(palette.paper < 0x808080 ? ribbonDark : ribbonLight)
         r.shadowColor = color(0x000000)
     }
 
@@ -1078,6 +1160,8 @@ final class PageView: NSView {
         forzac_ribbon(doc, &centre, &corner)
         if let a = hits.first(where: { !$0.isViewable }) ?? hits.first {
             open(a)
+        } else if clickSlot(CGPoint(x: p.x, y: y)) {
+            // Its bookmark went.
         } else if y < marginTop && p.x >= CGFloat(corner) + (spread ? pageWidth - inset : 0) { // the right page's corner in a spread
             toggleBookmark()
         } else if p.x >= bounds.width / 3 && p.x <= bounds.width * 2 / 3 {

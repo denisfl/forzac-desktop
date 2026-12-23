@@ -440,11 +440,13 @@ final class PagedView: NSView {
     /// A turn towards the right of the window (`towards` 1) or the left (−1).
     private func turnSide(_ towards: Int) { turn(source.rtl ? -towards : towards) }
 
-    /// Goes to `target` as a jump: the pill brings the reader back.
+    /// Goes to `target` as a jump: farther than the neighbouring page (or spread) the pill brings the reader back.
     func go(to target: Int) {
         guard (0..<pageCount).contains(target), screen(of: target) != page else { return }
-        back.append(page)
-        pillTurns = 0
+        if abs(screen(of: target) - page) > (spread ? 2 : 1) {
+            back.append(page)
+            pillTurns = 0
+        }
         move(screen(of: target), animated: 0, jump: true)
     }
 
@@ -988,6 +990,10 @@ final class PagedReader: NSObject, NSWindowDelegate {
     private var activity: NSObjectProtocol?
     private var awakeTimer: Timer?
     var onClose: ((PagedReader) -> Void)?
+
+    /// "Read again" in the library's book menu.
+    func goToStart() { view.go(to: 0) }
+
     var onLibrary: (() -> Void)?
 
     /// Why the last `init` failed, as `forzac_open` numbers reasons (with 6: a password); 0 when it did not.

@@ -124,6 +124,23 @@ impl BookPages {
         self.of_chapter_page(chapter, i)
     }
 
+    /// Whether `a` and `b` lie on one page or on neighbouring ones, across a chapter's end too; in a `spread` two pages
+    /// count as one, and a chapter starts on a left page.
+    pub fn near(&self, a: Locator, b: Locator, spread: bool) -> bool {
+        let (a, b) = (a.min(b), a.max(b));
+        let screen = |page: usize| if spread { page / 2 } else { page };
+        let place = |at: Locator| {
+            let pages = self.starts.get(at.chapter)?;
+            Some((screen(pages.partition_point(|s| *s <= at).saturating_sub(1)), screen(pages.len().saturating_sub(1))))
+        };
+        let (Some((from, last)), Some((to, _))) = (place(a), place(b)) else { return false };
+        match b.chapter - a.chapter {
+            0 => to - from <= 1,
+            1 => from == last && to == 0,
+            _ => false,
+        }
+    }
+
     /// Where book page `page` (from 0, clamped) starts.
     pub fn start(&self, page: usize) -> Locator {
         let page = page.min(self.total.saturating_sub(1));

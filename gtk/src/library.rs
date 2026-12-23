@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use forzac_core::i18n::{self, fill, tr};
 use forzac_core::library::{self, CoverStyle, View};
+use forzac_core::log;
 use forzac_core::model::Series;
 use forzac_core::settings::Settings;
 use forzac_core::state::{Entry, Store};
@@ -837,12 +838,15 @@ pub fn open_library() -> Option<Rc<Library>> {
     LIBRARY.with(|l| l.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
+/// Opens a book, then does an action of its window (`open_book` in `main`).
+pub type OnOpen = Rc<dyn Fn(&Path, Option<&'static str>)>;
+
 /// The library window and what it shows.
 pub struct Library {
     pub window: gtk::ApplicationWindow,
     store: Rc<RefCell<Store>>,
     /// Opens a book in its window (copied into the Books folder first).
-    open: Rc<dyn Fn(&Path)>,
+    open: OnOpen,
     /// The Books folder, when it could be made.
     folder: RefCell<Option<PathBuf>>,
     palette: Cell<Palette>,
@@ -914,7 +918,7 @@ impl Library {
         store: &Rc<RefCell<Store>>,
         theme: usize,
         size: (i32, i32),
-        open: Rc<dyn Fn(&Path)>,
+        open: OnOpen,
         books: Vec<Entry>,
         folder: Option<PathBuf>,
     ) -> Option<Rc<Library>> {
@@ -1570,7 +1574,33 @@ impl Library {
         more
     }
 
-    /// The book's menu at `anchor`: "About the book", "Remove from library".
+    /// "Mark as finished": the book reads 100 % and is in the reading log; its place stays.
+    fn mark_finished(self: &Rc<Self>, book: usize) {
+        let Some(b) = self.books.borrow().get(book).cloned() else { return };
+        let entry = Entry { id: b.id.clone(), path: b.path.clone(), ..b.entry() };
+        let marked = self.store.borrow_mut().mark_finished(&entry);
+        let now = crate::now_ms();
+        if let Err(e) = marked.and_then(|()| log::finish_book(&self.store.borrow(), &b.id, &b.title, &b.authors, now)) {
+            eprintln!("cannot save the reading state: {e}");
+            return;
+        }
+        if let Some(b) = self.books.borrow_mut().get_mut(book) {
+            (b.progress, b.opened) = (1.0, true);
+        }
+        self.rebuild();
+    }
+
+    /// "Read again": the book's place is its start, and it opens there.
+    fn restart(&self, book: usize) {
+        let Some(id) = self.books.borrow().get(book).map(|b| b.id.clone()) else { return };
+        if let Err(e) = self.store.borrow_mut().restart(&id) {
+            eprintln!("cannot save the reading state: {e}");
+            return;
+        }
+        self.open_book_at(book, Some("book.start"));
+    }
+
+    /// The book's menu at `anchor`, from "About the book" to "Remove from library".
     fn menu(self: &Rc<Self>, book: usize, anchor: &gtk::Button) {
         let model = gio::Menu::new();
         model.append(Some(tr("About the book")), Some(&format!("lib.about(uint32 {book})")));
@@ -1578,7 +1608,8 @@ impl Library {
         // "Add to shelf": a checked item per shelf, its action made for this menu.
         let shelves = gio::Menu::new();
         let actions = gio::SimpleActionGroup::new();
-        let Some(id) = self.books.borrow().get(book).map(|b| b.id.clone()) else { return };
+        let Some(b) = self.books.borrow().get(book).cloned() else { return };
+        let id = b.id.clone();
         let names = self.store.borrow().shelf_names();
         for (i, name) in names.into_iter().enumerate() {
             let on = self.store.borrow().shelves_of(&id).iter().any(|s| s.to_lowercase() == name.to_lowercase());
@@ -1596,6 +1627,16 @@ impl Library {
         section.append(Some(tr("New shelf…")), Some(&format!("lib.newshelf(uint32 {book})")));
         shelves.append_section(None, &section);
         model.append_submenu(Some(tr("Add to shelf")), &shelves);
+        // A PDF has neither (`pdf-reading`).
+        if !b.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            model.append(Some(tr("Highlights and bookmarks")), Some(&format!("lib.highlights(uint32 {book})")));
+        }
+        if b.progress < library::FINISHED {
+            model.append(Some(tr("Mark as finished")), Some(&format!("lib.finished(uint32 {book})")));
+        }
+        if b.opened {
+            model.append(Some(tr("Read again")), Some(&format!("lib.restart(uint32 {book})")));
+        }
         model.append(Some(tr("Send to Kindle")), Some(&format!("lib.kindle(uint32 {book})")));
         model.append(Some(tr("Remove from library")), Some(&format!("lib.remove(uint32 {book})")));
         self.window.insert_action_group("shelf", Some(&actions));
@@ -2394,9 +2435,14 @@ impl Library {
     }
 
     fn open_book(&self, book: usize) {
+        self.open_book_at(book, None);
+    }
+
+    /// Opens the book, then does `then` in its window.
+    fn open_book_at(&self, book: usize, then: Option<&'static str>) {
         let path = self.books.borrow().get(book).map(|b| b.path.clone());
         if let Some(path) = path {
-            (self.open)(&path);
+            (self.open)(&path, then);
         }
     }
 
@@ -2429,7 +2475,7 @@ impl Library {
         let open = self.open.clone();
         dialog.open(Some(&self.window), gio::Cancellable::NONE, move |file| {
             if let Some(path) = file.ok().and_then(|f| f.path()) {
-                open(&path);
+                open(&path, None);
             }
         });
     }
@@ -2829,6 +2875,19 @@ impl Library {
             }
         });
         actions.add_action(&kindle);
+        for (name, act) in [("highlights", 0), ("finished", 1), ("restart", 2)] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::UINT32));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, v| {
+                let (Some(l), Some(book)) = (weak.upgrade(), v.and_then(|v| v.get::<u32>())) else { return };
+                match act {
+                    0 => l.open_book_at(book as usize, Some("book.highlights")),
+                    1 => l.mark_finished(book as usize),
+                    _ => l.restart(book as usize),
+                }
+            });
+            actions.add_action(&action);
+        }
         let newshelf = gio::SimpleAction::new("newshelf", Some(glib::VariantTy::UINT32));
         let weak = Rc::downgrade(self);
         newshelf.connect_activate(move |_, v| {
@@ -3171,7 +3230,7 @@ impl Library {
             frame.set_visible(false);
             let (Some(l), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
             for path in files.files().iter().filter_map(|f| f.path()) {
-                if path.is_dir() { l.add_folder(path) } else { (l.open)(&path) }
+                if path.is_dir() { l.add_folder(path) } else { (l.open)(&path, None) }
             }
             true
         });

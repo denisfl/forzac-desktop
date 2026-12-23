@@ -50,6 +50,35 @@ pub(super) struct Column {
     pub placed: bool,
 }
 
+/// How long a ribbon slides out of its slot and back into it, µs.
+const SLIDE_OUT: i64 = 260_000;
+const SLIDE_IN: i64 = 200_000;
+
+/// The slot: how far it reaches past the ribbon on each side, half its thickness in the middle, and the height of the
+/// shade the paper's edge casts on the ribbon.
+const SLOT_LIP: f32 = 3.0;
+const SLOT_HALF: f32 = 0.9;
+const SLOT_SHADE: f32 = 4.0;
+
+/// The ribbon of the bookmark `at` sliding out of its slot (the bookmark was set) or back into it (removed); `start` is
+/// the frame time of its first frame.
+pub(super) struct Slide {
+    at: Locator,
+    out: bool,
+    start: Option<i64>,
+}
+
+/// CSS's `cubic-bezier(x1, y1, x2, y2)` at `t`.
+fn bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
+    let at = |a: f32, b: f32, u: f32| 3.0 * (1.0 - u) * (1.0 - u) * u * a + 3.0 * (1.0 - u) * u * u * b + u * u * u;
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..16 {
+        let u = (low + high) / 2.0;
+        if at(x1, x2, u) < t { low = u } else { high = u }
+    }
+    at(y1, y2, (low + high) / 2.0)
+}
+
 fn gap(s: &State) -> f32 {
     s.typesetter.as_ref().map_or(30.0, |t| t.line_height) * CHAPTER_GAP
 }
@@ -425,6 +454,95 @@ impl PageView {
             chapter += 1;
         }
         out
+    }
+
+    /// The ribbons on screen: their bookmarks and the tops of their lines, one for the bookmarks of one line; those
+    /// sliding back into their slots included.
+    fn slot_ribbons(s: &mut State, h: f32) -> Vec<(Locator, f32)> {
+        let mut out: Vec<(Locator, f32)> = Vec::new();
+        for (chapter, top) in Self::screen_chapters(s, h) {
+            let Some(l) = layout_if_ready(s, chapter) else { continue };
+            let leaving = s.slides.iter().filter(|r| !r.out).map(|r| &r.at);
+            for at in s.bookmarks.iter().chain(leaving).filter(|m| m.chapter == chapter) {
+                let y = top + l.flow_y(*at);
+                if y < h + SLOT_HALF && y + super::RIBBON_LENGTH > 0.0 && !out.iter().any(|r| r.1 == y) {
+                    out.push((*at, y));
+                }
+            }
+        }
+        out
+    }
+
+    /// The bookmarks changed from `before`: the new ones' ribbons slide out of their slots, the removed ones' back in.
+    pub(super) fn slide_ribbons(s: &mut State, before: &[Locator]) {
+        let set = s.bookmarks.iter().filter(|m| !before.contains(m)).map(|&at| Slide { at, out: true, start: None });
+        let gone = before.iter().filter(|m| !s.bookmarks.contains(m)).map(|&at| Slide { at, out: false, start: None });
+        let new: Vec<Slide> = set.chain(gone).collect();
+        s.slides.retain(|r| !new.iter().any(|n| n.at == r.at));
+        s.slides.extend(new);
+    }
+
+    /// Draws the ribbons hanging from their slots at the marked lines, wholly in the right margin; ends the slides that
+    /// have finished.
+    pub(super) fn draw_slot_ribbons(s: &mut State, snapshot: &gtk::Snapshot, h: f32, now: i64, refresh: i64) {
+        // The first frame already moves, as a scroll movement's does.
+        s.slides.retain_mut(|r| now - *r.start.get_or_insert(now - refresh) < if r.out { SLIDE_OUT } else { SLIDE_IN });
+        let Some(style) = s.style else { return };
+        let dark = super::THEMES[s.theme].paper < 0x808080;
+        let colour = super::rgba(if dark { super::RIBBON_DARK } else { super::RIBBON_LIGHT });
+        let black = |alpha: f32| gtk::gdk::RGBA::new(0.0, 0.0, 0.0, alpha);
+        let (w, length) = (style.slot_ribbon_width(), super::RIBBON_LENGTH);
+        let x = style.ribbon().0 - w / 2.0;
+        for (at, y) in Self::slot_ribbons(s, h) {
+            // How much of the ribbon is out.
+            let out = s.slides.iter().find(|r| r.at == at).map_or(1.0, |r| {
+                let t = (now - r.start.unwrap_or(now)) as f32;
+                if r.out {
+                    bezier((0.4, 0.0, 0.2, 1.0), t / SLIDE_OUT as f32)
+                } else {
+                    1.0 - bezier((0.4, 0.0, 1.0, 1.0), t / SLIDE_IN as f32)
+                }
+            });
+            snapshot.push_clip(&graphene::Rect::new(x - w, y, 3.0 * w, 2.0 * length));
+            Self::draw_strip(snapshot, &colour, x, w, y - (1.0 - out) * length, y + out * length);
+            snapshot.pop();
+            snapshot.append_linear_gradient(
+                &graphene::Rect::new(x, y, w, SLOT_SHADE.min(out * length)),
+                &graphene::Point::new(x, y),
+                &graphene::Point::new(x, y + SLOT_SHADE),
+                &[gsk::ColorStop::new(0.0, black(0.28 * out)), gsk::ColorStop::new(1.0, black(0.0))],
+            );
+            let slot = gsk::PathBuilder::new();
+            slot.move_to(x - SLOT_LIP, y);
+            slot.quad_to(x + w / 2.0, y - 2.0 * SLOT_HALF, x + w + SLOT_LIP, y);
+            slot.quad_to(x + w / 2.0, y + 2.0 * SLOT_HALF, x - SLOT_LIP, y);
+            slot.close();
+            snapshot.append_fill(&slot.to_path(), gsk::FillRule::Winding, &black(if dark { 0.75 } else { 0.45 } * out));
+        }
+    }
+
+    /// A click at (`x`, `y`) on a ribbon (from its slot down to its tail, across the margin) removes its line's bookmarks;
+    /// false when none is there.
+    pub(super) fn click_ribbon(&self, x: f32, y: f32) -> bool {
+        let h = WidgetExt::height(self) as f32;
+        let hit = self.with(|s| {
+            if s.style.is_none_or(|st| x < st.ribbon().0 - 20.0) {
+                return false;
+            }
+            let hit = |&(_, top): &(Locator, f32)| y >= top && y <= top + super::RIBBON_LENGTH + 4.0;
+            let Some((at, _)) = Self::slot_ribbons(s, h).into_iter().find(hit) else { return false };
+            let before = s.bookmarks.clone();
+            let line = |m: Locator, s: &State| layout_if_ready(s, at.chapter).map(|l| l.flow_y(m));
+            let gone: Vec<Locator> = before.iter().copied().filter(|m| m.chapter == at.chapter && line(*m, s) == line(at, s)).collect();
+            s.bookmarks.retain(|m| !gone.contains(m));
+            Self::slide_ribbons(s, &before);
+            true
+        });
+        if hit {
+            self.saved_bookmarks();
+            self.move_ribbons();
+        }
+        hit
     }
 
     /// The text on screen: from the line at the top margin to the first line at or below the window's bottom, in a

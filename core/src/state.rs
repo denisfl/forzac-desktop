@@ -159,6 +159,42 @@ impl Store {
         })
     }
 
+    /// "Mark as finished" in the library: the book of `entry` reads 100 % from now on, its place stays; opening it counts
+    /// the share by the place again. A book never opened is remembered at its start.
+    pub fn mark_finished(&mut self, entry: &Entry) -> io::Result<()> {
+        self.write(|saved| {
+            if !saved.books.iter().any(|e| e.id == entry.id) {
+                // The file's own title and authors, not the reader's edits.
+                let file = saved.files.iter().find(|f| f.id == entry.id);
+                let (title, authors) = file.map_or((&entry.title, &entry.authors), |f| (&f.title, &f.authors));
+                let new = Entry {
+                    id: entry.id.clone(),
+                    path: entry.path.clone(),
+                    title: title.clone(),
+                    authors: authors.clone(),
+                    ..Entry::default()
+                };
+                saved.books.push(new);
+            }
+            for e in saved.books.iter_mut().filter(|e| e.id == entry.id) {
+                e.progress = 1.0;
+                if e.opened == 0 {
+                    e.opened = now();
+                }
+            }
+        })
+    }
+
+    /// "Read again" in the library: the place of the book `id` is its start, nothing of it read; its bookmarks,
+    /// highlights and reading log stay.
+    pub fn restart(&mut self, id: &str) -> io::Result<()> {
+        self.write(|saved| {
+            for e in saved.books.iter_mut().filter(|e| e.id == id) {
+                (e.position, e.progress, e.opened) = (Locator::default(), 0.0, now());
+            }
+        })
+    }
+
     pub fn setting(&self, key: &str) -> Option<&str> {
         self.saved.settings.get(key).map(String::as_str)
     }

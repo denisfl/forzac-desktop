@@ -744,7 +744,7 @@ impl PdfView {
         self.turn(if rtl { -towards } else { towards });
     }
 
-    /// Goes to `page` as a jump: the pill brings the reader back.
+    /// Goes to `page` as a jump: farther than the neighbouring page (or spread) the pill brings the reader back.
     pub fn go_to(&self, page: usize) {
         let spread = self.spread();
         let page = self.imp().s.borrow().screen_of(page, spread);
@@ -754,8 +754,10 @@ impl PdfView {
         {
             let mut s = self.imp().s.borrow_mut();
             let here = s.page;
-            s.back.push(here);
-            s.pill_turns = 0;
+            if here.abs_diff(page) > if spread { 2 } else { 1 } {
+                s.back.push(here);
+                s.pill_turns = 0;
+            }
         }
         self.move_to(page, 0.0, true);
     }
@@ -1906,6 +1908,17 @@ pub fn open_window(
         }));
         window.connect_destroy(move |_| drop(watch.take()));
     }
+    // "Read again" in the library's book menu (`crate::open_book`).
+    let actions = gio::SimpleActionGroup::new();
+    let start = gio::SimpleAction::new("start", None);
+    let v = view.downgrade();
+    start.connect_activate(move |_, _| {
+        if let Some(v) = v.upgrade() {
+            v.go_to(0);
+        }
+    });
+    actions.add_action(&start);
+    window.insert_action_group("book", Some(&actions));
     let w = Rc::downgrade(&win);
     contents_button.connect_clicked(move |_| {
         if let Some(w) = w.upgrade() {

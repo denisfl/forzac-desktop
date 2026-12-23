@@ -6,7 +6,8 @@
 //!
 //! Note markers, links, wide images and tables of the page can be focused (`Tab`) and opened; jumps keep a back stack.
 //!
-//! A marked page (or screen) shows a bookmark ribbon over it, which drops in when the reader sets the bookmark.
+//! A marked page shows a bookmark ribbon over it, which drops in when the reader sets the bookmark; in "Scroll" a ribbon
+//! hangs from a slot at each marked line.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -88,11 +89,11 @@ const PILL_FADE: i64 = 150_000;
 const PILL_PAGES: i32 = 2;
 
 /// The bookmark ribbon (Android's): its width, the length below the window's top edge, the part tucked above it, the
-/// swallowtail's depth; bordeaux on light and on dark themes.
+/// swallowtail's depth as a share of the width; bordeaux on light and on dark themes.
 const RIBBON_WIDTH: f32 = 16.0;
 const RIBBON_LENGTH: f32 = 44.0;
 const RIBBON_TUCK: f32 = 12.0;
-const RIBBON_TAIL: f32 = RIBBON_WIDTH * 0.5625;
+const RIBBON_TAIL: f32 = 0.5625;
 const RIBBON_LIGHT: u32 = 0x8E2F2A;
 const RIBBON_DARK: u32 = 0xB5483F;
 /// The drop's spring (Android's: damping ratio 0.5, stiffness 280 s⁻²) and the rise's duration, µs.
@@ -310,6 +311,8 @@ pub struct State {
     /// The book's bookmarks in reading order, and the ribbon's movement after one was set or removed.
     bookmarks: Vec<Locator>,
     ribbon: Option<Ribbon>,
+    /// "Scroll": the ribbons sliding out of their slots or back into them.
+    slides: Vec<scroll::Slide>,
     /// The selection, its bar and the highlights.
     text: selection::Texts,
     turn: Option<Turn>,
@@ -442,6 +445,7 @@ impl PageView {
             search: None,
             bookmarks: Vec::new(),
             ribbon: None,
+            slides: Vec::new(),
             text: Default::default(),
             turn: None,
             mode: Mode::Slide,
@@ -668,6 +672,8 @@ impl PageView {
         let corner = self.with(|s| s.style.is_some_and(|st| y < st.margin_top && x >= st.ribbon().1 + Self::right_dx(s)));
         if let Some(t) = target {
             self.open(t);
+        } else if self.mode() == Mode::Scroll && self.click_ribbon(x, y) {
+            // Its bookmark went.
         } else if corner {
             self.toggle_bookmark();
         } else if (w / 3.0..=w * 2.0 / 3.0).contains(&x) {
@@ -735,15 +741,35 @@ impl PageView {
         })
     }
 
-    /// Jumps to `at`, remembering where the jump started (`back` returns there); a selection ends.
+    /// Whether `at` is on the page (or spread) shown or a neighbouring one; in "Scroll", within a window's height.
+    fn near(s: &State, at: Locator, h: f32) -> bool {
+        let here = s.locator;
+        let layout = s.layout.as_ref().filter(|l| l.chapter == here.chapter && l.chapter == at.chapter);
+        if s.mode == Mode::Scroll {
+            return layout.is_some_and(|l| (l.flow_y(at) - l.flow_y(here)).abs() <= h);
+        }
+        match s.pages.as_ref().filter(|p| Some(*p.style()) == s.style) {
+            Some(pages) => pages.near(here, at, s.spread),
+            None => layout.is_some_and(|l| l.near(here, at, s.spread)),
+        }
+    }
+
+    /// Jumps to `at`, remembering where a jump farther than the neighbouring page started (`back` returns there); a
+    /// selection ends.
     pub fn go_to(&self, at: Locator) {
         self.dismiss();
+        let h = WidgetExt::height(self) as f32;
         self.with(|s| {
+            let arrived = forzac_core::state::clamp(&s.book, at);
+            // Nowhere to return from the same or the neighbouring page: the way back stays as it was.
+            if Self::near(s, arrived, h) {
+                return;
+            }
             s.back.push(s.locator);
             if s.back.len() > BACK_STACK {
                 s.back.remove(0);
             }
-            s.pill = Some(Pill { arrived: forzac_core::state::clamp(&s.book, at), turns: 0 });
+            s.pill = Some(Pill { arrived, turns: 0 });
         });
         self.show(at);
     }
@@ -855,14 +881,23 @@ impl PageView {
         let h = WidgetExt::height(self) as f32;
         let changed = self.with(|s| {
             let range = Self::shown_range(s, h)?;
+            let before = s.bookmarks.clone();
             let drop = forzac_core::bookmarks::toggle(&mut s.bookmarks, range.0, range.1);
-            s.ribbon = Some(Ribbon { drop, range, start: None });
+            if s.mode == Mode::Scroll {
+                Self::slide_ribbons(s, &before);
+            } else {
+                s.ribbon = Some(Ribbon { drop, range, start: None });
+            }
             Some(())
         });
-        if changed.is_none() {
-            return;
+        if changed.is_some() {
+            self.saved_bookmarks();
+            self.move_ribbons();
         }
-        self.saved_bookmarks();
+    }
+
+    /// Draws every frame while a ribbon moves.
+    fn move_ribbons(&self) {
         self.imp().frames.borrow_mut().push(Vec::new());
         self.add_tick_callback(|view, clock| {
             view.queue_draw();
@@ -870,7 +905,7 @@ impl PageView {
             if let Some(frames) = view.imp().frames.borrow_mut().last_mut() {
                 frames.push(clock.frame_time());
             }
-            if view.with(|s| s.ribbon.is_some()) { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+            if view.with(|s| s.ribbon.is_some() || !s.slides.is_empty()) { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
         });
     }
 
@@ -960,11 +995,7 @@ impl PageView {
         let (from, to) = Self::shown_range(s, h)?;
         s.bookmarks.iter().find(|m| from <= **m && **m < to)?;
         // On a spread over the right page, in its outer margin: never in the gutter.
-        let right = match (s.mode, Self::shown_pages(s).get(1)) {
-            (Mode::Slide, Some(&(_, dx))) => Some(dx),
-            _ => None,
-        };
-        Some(right.unwrap_or_else(|| Self::page_dx(s, s.page)))
+        Some(Self::shown_pages(s).get(1).map_or_else(|| Self::page_dx(s, s.page), |&(_, dx)| dx))
     }
 
     fn shown_marked(s: &mut State, h: f32) -> bool {
@@ -1005,16 +1036,20 @@ impl PageView {
         let palette = THEMES[theme];
         let colour = rgba(if palette.paper < 0x808080 { RIBBON_DARK } else { RIBBON_LIGHT });
         let x = dx + style.ribbon().0 - RIBBON_WIDTH / 2.0;
-        let (top, bottom) = (offset - RIBBON_TUCK, offset + RIBBON_LENGTH);
+        Self::draw_strip(snapshot, &colour, x, RIBBON_WIDTH, offset - RIBBON_TUCK, offset + RIBBON_LENGTH);
+    }
+
+    /// A ribbon's strip `w` wide from `top` to `bottom`, its swallowtail cut 9/16 of its width deep, with its shadow.
+    fn draw_strip(snapshot: &gtk::Snapshot, colour: &gdk::RGBA, x: f32, w: f32, top: f32, bottom: f32) {
         let path = gsk::PathBuilder::new();
         path.move_to(x, top);
-        path.line_to(x + RIBBON_WIDTH, top);
-        path.line_to(x + RIBBON_WIDTH, bottom);
-        path.line_to(x + RIBBON_WIDTH / 2.0, bottom - RIBBON_TAIL);
+        path.line_to(x + w, top);
+        path.line_to(x + w, bottom);
+        path.line_to(x + w / 2.0, bottom - w * RIBBON_TAIL);
         path.line_to(x, bottom);
         path.close();
         snapshot.push_shadow(&[gsk::Shadow::new(gdk::RGBA::new(0.0, 0.0, 0.0, 0.3), 0.0, 1.5, 3.0)]);
-        snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &colour);
+        snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, colour);
         snapshot.pop();
     }
 
@@ -1518,9 +1553,7 @@ impl PageView {
                 self.draw_reveal(s, snapshot, h, now);
                 Self::draw_column(s, snapshot, h);
                 self.draw_selection(s, snapshot, h);
-                if let (Some(offset), Some(style)) = (Self::ribbon_offset(s, h, now, refresh), &s.style) {
-                    Self::draw_ribbon(snapshot, s.theme, style, 0.0, offset);
-                }
+                Self::draw_slot_ribbons(s, snapshot, h, now, refresh);
                 return;
             }
             let current = if s.at_end { Self::end_node(s) } else { Self::screen_node(s) };

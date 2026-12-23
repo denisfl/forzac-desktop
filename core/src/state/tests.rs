@@ -396,3 +396,29 @@ fn a_picture_books_progress_ends_at_its_last_page() {
     assert_eq!(progress(&book, page(23)), 1.0);
     assert_eq!(clamp(&book, page(99)), page(23));
 }
+
+#[test]
+fn a_book_is_marked_finished_and_read_again() {
+    let file = dir().join("state");
+    let b = book("aaaa", &[4, 4]);
+    let mut store = Store::open(&file);
+    store.save_position(&b, Path::new("/books/a.fb2"), at(1, 2, 5), false).unwrap();
+    let entry = store.saved.books[0].clone();
+    store.mark_finished(&entry).unwrap();
+    assert_eq!(store.saved.books[0].progress, 1.0);
+    assert_eq!(store.position(&b, Path::new("/books/a.fb2")), Some(at(1, 2, 5)), "the place stays");
+
+    // Never opened: remembered at its start.
+    let new = Entry { id: "bbbb".into(), path: "/books/b.fb2".into(), title: "B".into(), ..Entry::default() };
+    store.mark_finished(&new).unwrap();
+    let store2 = Store::open(&file);
+    let e = store2.saved.books.iter().find(|e| e.id == "bbbb").unwrap();
+    assert_eq!((e.title.as_str(), e.progress, e.position), ("B", 1.0, Locator::default()));
+    assert!(e.opened > 0);
+
+    store.restart("aaaa").unwrap();
+    let e = store.saved.books.iter().find(|e| e.id == "aaaa").unwrap();
+    assert_eq!((e.progress, e.position), (0.0, Locator::default()));
+    store.restart("unknown").unwrap();
+    assert_eq!(store.saved.books.len(), 2);
+}

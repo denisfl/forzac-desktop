@@ -16,6 +16,21 @@ modules (`core/typesetting/src/main/kotlin/app/truenrth/forzac/typesetting/…` 
 `openspec/specs/x/spec.md` (or the active change of that name). Desktop paths are in this repository; "spec x" is
 `openspec/specs/x/spec.md`. Symbols in parentheses.
 
+## Recheck of 2026-12-23: Android 1.1.6
+
+Against Android 1.1.6 (`ea48ded`) and the desktop after `411d88b`, for what Android changed for readers since the recheck
+below.
+
+| # | Android | Desktop | Status |
+|---|---|---|---|
+| C1 | A book's sheet in the library: "Highlights and bookmarks", "Mark as finished", "Read again" (`library`, 1.1.1) | The same in the book's menu (`parity-1-1-6`) | same, fixed 2026-12-23 |
+| C2 | "Share book" in the same sheet | — : the book is a file in the Books folder | intended |
+| C3 | "← Back" only after a jump farther than the neighbouring page (`return-pill-accidents`, 1.1.5) | The same, in PDFs too (`parity-1-1-6`) | same, fixed 2026-12-23 |
+| C4 | The slider goes only when its thumb is dragged, a tap on the track does nothing (1.1.5) | A click on the track goes there | intended: a finger's accident, not a mouse's |
+| C5 | In "Scroll" the ribbon comes out of a slot at the marked line and a tap removes it (`flow-ribbon`) | The same (`parity-1-1-6`) | same, fixed 2026-12-23 |
+| C6 | Turning the phone does not move the place (1.1.6) | A resized window keeps the `Locator` (by reading the code) | same |
+| C7 | Reading aloud (1.1) | Planned (`read-aloud`, `voice-en`) | gap |
+
 ## Recheck of 2026-11-05: Android 1.0.4
 
 Against Android 1.0.4 (`360a896`) and the desktop after `942c3d2`, for what Android archived since the recheck below
