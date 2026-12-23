@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "forzac-core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64",
  "cc",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "forzac-gtk"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "forzac-core",
  "gtk4",

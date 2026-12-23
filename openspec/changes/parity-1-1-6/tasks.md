@@ -18,4 +18,4 @@
 - [x] 3.2 On the Mac and, in a container, on Linux: each menu item in a throwaway home, the state file and the log after it; the pill after near and far jumps; the ribbon in windows 700 and 420 px wide, on a dark theme (Mac), a click on it (Mac; on Linux `click_ribbon` ran on a book marked at every paragraph, not seen by itself)
 - [x] 3.3 On the Mac: no CPU in 6 s with a ribbon on screen
 - [x] 3.4 On the Mac, a 20-page PDF: no pill after a jump to the neighbouring page, the pill after a far one and one turn later, gone after two turns
-- [ ] 3.5 By hand: the slide in motion, and scrolling with ribbons on the Pi 5
+- [ ] 3.5 By hand: the slide in motion, and scrolling with ribbons on the Pi 5 — the Mac checked by the maintainer on 2026-12-23; the Pi 5 not yet
