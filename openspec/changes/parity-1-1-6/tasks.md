@@ -10,7 +10,7 @@
 - [x] 2.2 No pill and nothing remembered for a jump to the same or the neighbouring page, in books and PDFs
 - [x] 2.3 The ribbon in "Scroll": from a slot at the line, its slide, the click on it
 - [x] 2.4 macOS "Scroll": only the chapters down to the window's bottom are measured in a frame. Every frame typeset the book to its end: on an M2 Max at 120 Hz, a 30-chapter book, 25 screens, the median frame 30.8 ms before and 8.3 ms after
-- [x] 2.5 macOS "Scroll": the core keeps the layouts around the chapter asked for, not around the one the column was opened at. From the fifth chapter on, the chapter on screen was typeset again in every frame (7–8 ms each) — check: `scrolling_far_from_the_paginated_chapter_keeps_the_chapters_on_screen`; the run of 2.4: 3–32 frames missed before, 0 of 506 after, three times
+- [x] 2.5 macOS "Scroll": the core keeps the layouts around the chapter asked for, not around the one the column was opened at. From the fifth chapter on, the chapter on screen was typeset again in every frame (7–8 ms each) — check: `scrolling_far_from_the_paginated_chapter_keeps_the_chapters_on_screen`; on a calm M2 Max, three runs of 25 screens each: 23 of 1068 frames missed before, 13 of 1072 after, most of them as the movement ends and the next screens are drawn. (0 of 506, first written here, was measured while a build kept the processor at full speed; and `--turns` counted 50 ms after "Scroll" had stopped, corrected)
 
 ## 3. Check
 

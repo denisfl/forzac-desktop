@@ -943,7 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for i in 0..<n {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 + 0.4 * Double(i)) {
                 v.turn(1)
-                meter.turned()
+                meter.turned(v.scrolling ? 0.15 : 0.2)
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 + 0.4 * Double(n)) {
@@ -1255,9 +1255,10 @@ final class TurnMeter: NSObject {
         link = l
     }
 
-    func turned() {
+    /// A turn that moves for `seconds`: the frames after it, with nothing moving, are not counted.
+    func turned(_ seconds: CFTimeInterval = 0.2) {
         turns.append([])
-        until = CACurrentMediaTime() + 0.2
+        until = CACurrentMediaTime() + seconds
     }
 
     @objc private func tick(_ l: CADisplayLink) {
