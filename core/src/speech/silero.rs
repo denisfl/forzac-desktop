@@ -2,6 +2,8 @@
 //! app's `Silero.kt`, `SileroText.kt` and `SileroStress.kt`, which repeat the main path of the model package's
 //! `apply_tts` (no SSML, no emphasis). The networks for stress and homographs are behind [`Networks`].
 
+#[cfg(feature = "silero")]
+pub mod nets;
 mod stress;
 
 use std::path::Path;
@@ -9,15 +11,18 @@ use std::path::Path;
 use super::russian_numbers;
 use stress::Stress;
 
-/// The networks the front end asks. Not thread-safe: one caller at a time.
+/// The networks the front end asks. Not thread-safe: one caller at a time. An error is a network that failed.
 pub trait Networks {
     /// `homosolver`: token `ids`, padded to one length with zeros, and the places of `[HOMO]` and `[/HOMO]` in each →
     /// a logit for each.
-    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Vec<f32>;
+    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Result<Vec<f32>, String>;
 
     /// `accentor`: for each word, the logits of the stressed vowel and of the "е" said as "ё".
-    fn stresses(&mut self, words: &[String]) -> Vec<(Vec<f32>, Vec<f32>)>;
+    fn stresses(&mut self, words: &[String]) -> Result<Vec<Logits>, String>;
 }
+
+/// A word's logits: of the stressed vowel, and of the "е" said as "ё".
+pub type Logits = (Vec<f32>, Vec<f32>);
 
 /// What the speech network reads: a symbol's id and its sentence's type for each symbol.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,13 +44,14 @@ impl FrontEnd {
     }
 
     /// `None` when there is nothing to say in `text`.
-    pub fn input(&self, text: &str, networks: &mut dyn Networks) -> Option<Input> {
+    pub fn input(&self, text: &str, networks: &mut dyn Networks) -> Result<Option<Input>, String> {
         // The model's alphabet has neither digits nor no-break spaces: it would drop them and glue the words.
         let spoken = russian_numbers::expand(text)
             .replace(|c| matches!(c, '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'), " ");
-        let homographs = self.stress.homographs(&prepare(&spoken)?, networks);
-        let stressed = self.stress.accentuate(&homographs, networks);
-        Some(Input { ids: ids(&stressed), type_ids: type_ids(&stressed, &spoken) })
+        let Some(prepared) = prepare(&spoken) else { return Ok(None) };
+        let homographs = self.stress.homographs(&prepared, networks)?;
+        let stressed = self.stress.accentuate(&homographs, networks)?;
+        Ok(Some(Input { ids: ids(&stressed), type_ids: type_ids(&stressed, &spoken) }))
     }
 }
 

@@ -2,8 +2,10 @@
 //! reads (for the highlight) and the pause after it. A port of the Android app's `SpeechText.kt`; the iOS app reads
 //! these through the C ABI.
 
+pub mod aloud;
 pub mod russian_numbers;
 pub mod silero;
+pub mod voices;
 
 use crate::math::PLACEHOLDER;
 use crate::model::{Block, Book, Kind, Locator, Style, StyledText};

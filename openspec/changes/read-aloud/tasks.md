@@ -31,12 +31,19 @@
   network's token ids, the final ids and types from the reference's stressed text; 59,142 sentences of real books give
   the same as the iOS app's port with the same stand-in networks. With the real networks
   (`examples/silero`, macOS): 30 of 30 sentences give Python's ids and types from their plain text, 2.5 ms a sentence
-- [ ] 2.4 The `Voice` trait and the Silero voice; the synthesis worker: one or two sentences ahead, cancel between
+- [x] 2.4 The `Voice` trait and the Silero voice; the synthesis worker: one or two sentences ahead, cancel between
   sentences, speed as the model's tempo — ✓ tests with a fake voice: order, cancel, pause, sleep timer ("to the end of
   the chapter" included)
-- [ ] 2.5 The voice table (`ru-xenia`), download into a temporary folder, SHA-256 checks, one rename into place,
+  — 2026-12-23: `core/src/speech/aloud.rs` (a `Speaker` with its worker, a `Reader` a book, `Output::pull` for the audio
+  device), Silero in `speech/silero/nets.rs` behind the feature `silero`. A real book in real time (`examples/silero
+  --read`, M2 Max): 8 sentences in 40 s without a gap, the first sound 0.11 s after the voice loaded (0.6 s). The shells
+  call `aloud::finish` before the process exits
+- [x] 2.5 The voice table (`ru-xenia`), download into a temporary folder, SHA-256 checks, one rename into place,
   cancel, one download per process, delete — ✓ tests against a local HTTP server: success, a bad checksum, offline,
   cancel leave the folder as specified
+  — 2026-12-23: `core/src/speech/voices.rs`, through `curl`; tested over plain HTTP against a local server, the list
+  against the exported files; not yet the whole voice from `voices.forzac.app` (with the player, 3.5 and 4.4). "Downloaded"
+  is by the files' names and sizes, their SHA-256 is checked as they come
 - [ ] 2.6 The C ABI for macOS (`ffi.rs`, `forzac.h`): sentences, the worker, PCM buffers, voice state and progress
 
 ## 3. GTK shell
@@ -44,7 +51,7 @@
 - [ ] 3.1 Keys `a`, `Shift+A`, `,` `.` `<` `>` — ✓ none taken in either shell or by the help card; the help's "Read
   aloud" section
 - [ ] 3.2 The top bar's button (headphones icon), only for text books with a voice
-- [ ] 3.3 Sound through `cpal`: sentences and pauses queued, pause within 200 ms, device loss pauses — ✓ 30 minutes on
+- [ ] 3.3 Sound through `cpal`, taken from `Output::pull`, pause within 200 ms, device loss pauses — ✓ 30 minutes on
   the Pi 5 without a gap longer than the pause + 150 ms
 - [ ] 3.4 The highlight in each theme's colour, automatic turns in "Slide" and "Scroll", "Back to reading" — ✓ no extra
   missed frames against key turns (`--turns`-style measurement)
@@ -55,7 +62,7 @@
 ## 4. macOS shell
 
 - [ ] 4.1 The button, keys and help, as 3.1–3.2
-- [ ] 4.2 Sound through `AVAudioEngine`/`AVAudioPlayerNode`; route change pauses — ✓ 30 minutes on the M1 without a gap;
+- [ ] 4.2 Sound through `AVAudioEngine`/`AVAudioSourceNode`, taken from `Output::pull`; route change pauses — ✓ 30 minutes on the M1 without a gap;
   AirPods out pauses
 - [ ] 4.3 The highlight, automatic turns with Core Animation, "Back to reading"
 - [ ] 4.4 The player as 3.5
@@ -64,7 +71,8 @@
 
 ## 5. Packaging and the voice's release
 
-- [ ] 5.1 The runtime in the DMG, the archives, the `.deb` and both PKGBUILDs; its licence beside the app's — ✓
+- [ ] 5.1 The runtime in the DMG, the archives, the `.deb` and both PKGBUILDs, `curl` a dependency on Linux; its licence
+  beside the app's — ✓
   `ci/` containers (Arch, Debian 13, Fedora) install and read the references; size growth recorded in
   `docs/publishing.md`
 - [ ] 5.2 `voices.forzac.app/ru-xenia-1/`, already served for the iOS app: the licence text and a note beside the files

@@ -1,4 +1,5 @@
-//! Nothing by default. The feature `silero` compiles the shim of examples/silero and links PyTorch Lite into the examples.
+//! Nothing by default. The feature `silero` compiles the shim of `speech::silero::nets` and links PyTorch Lite into the
+//! package's own programs (tests and examples).
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -8,7 +9,7 @@ fn main() {
 
 #[cfg(feature = "silero")]
 fn silero() {
-    let shim = "examples/silero/nets.cpp";
+    let shim = "src/speech/silero/nets.cpp";
     println!("cargo::rerun-if-changed={shim}");
     println!("cargo::rerun-if-env-changed=PYTORCH_LITE");
     let torch = std::env::var("PYTORCH_LITE").expect("PYTORCH_LITE=$(scripts/pytorch-macos.sh) is needed by the feature silero");
@@ -29,6 +30,6 @@ fn silero() {
     );
     args.extend(["-framework".into(), "Accelerate".into()]);
     for arg in args {
-        println!("cargo::rustc-link-arg-examples={arg}");
+        println!("cargo::rustc-link-arg={arg}");
     }
 }

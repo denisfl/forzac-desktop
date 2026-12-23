@@ -104,10 +104,11 @@ What could shrink the runtime:
   PDFium is for the GTK shell.
 - **Shells**: sound output, the highlight (a range drawn like a search match, a redraw only), turning the page, the
   player, keys, the system's media controls, the Voices section.
-- **Sound**: GTK — `cpal` over ALSA (PipeWire and PulseAudio answer through their ALSA plugins on every target
-  distribution); macOS — `AVAudioEngine` with an `AVAudioPlayerNode`, sentences scheduled as buffers as they arrive.
-  Both get 24 kHz mono `f32` from the core and play the pauses as silence, so the next sentence never waits on the
-  device.
+- **Sound**: the core gives one stream of 24 kHz mono `f32`, the pauses as silence in it (`Output::pull`), and the
+  device's callback takes it: GTK — `cpal` over ALSA (PipeWire and PulseAudio answer through their ALSA plugins on every
+  target distribution); macOS — `AVAudioEngine` with an `AVAudioSourceNode`. Not sentences scheduled as buffers in each
+  shell (`AVAudioPlayerNode`, as on iOS): a buffer given cannot be taken back, so a new speed would come a sentence late
+  and the sleep timer would let the next one begin; and pausing, order and the timer are written and tested once.
 
 ### 4. Where the voice comes from
 - **`voices.forzac.app`**, a folder per release of a voice (`ru-xenia-1/`), its files never changed afterwards: the
@@ -116,7 +117,8 @@ What could shrink the runtime:
 - **Not Silero's own server**: it serves the `torch.package` (`.pt`), which needs Python to take apart.
 - **Not inside the app**: +223 MB to every download for a feature many readers never use.
 - The files are the same as the Android app's `voice_ru` pack, so `export.py` stays the one place they are made.
-- Download over HTTPS under the update check's rules (`update-check`); files land in a temporary folder,
+- Download over HTTPS under the update check's rules (`update-check`), by the core through `curl`, as GTK's update check:
+  no HTTP and TLS library in the app for one download; files land in a temporary folder,
   are checked against the SHA-256 built into the app, then moved into place in one rename.
 
 ### 5. Loading, warming up, memory

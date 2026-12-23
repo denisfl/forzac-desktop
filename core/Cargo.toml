@@ -25,7 +25,7 @@ zip = { version = "9.0.3", default-features = false, features = ["deflate"] }
 cc = { version = "1.2", optional = true }
 
 [features]
-# Silero's networks on PyTorch Lite for examples/silero (read-aloud, the runtime spike): build.rs needs PYTORCH_LITE, the
+# Silero's networks on PyTorch Lite (`speech::silero::nets`, read-aloud): build.rs needs PYTORCH_LITE, the
 # folder scripts/pytorch-macos.sh prints. Off by default: nothing else needs PyTorch.
 silero = ["dep:cc"]
 

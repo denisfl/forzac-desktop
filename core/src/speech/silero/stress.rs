@@ -50,7 +50,7 @@ impl Stress {
     }
 
     /// Stresses the homographs: by a phrase of the dictionary, else by the network from the text around the word.
-    pub fn homographs(&self, sentence: &str, networks: &mut dyn Networks) -> String {
+    pub fn homographs(&self, sentence: &str, networks: &mut dyn Networks) -> Result<String, String> {
         // A homograph's place, and its variant unless the network is to choose it.
         let mut found: Vec<(usize, usize, Option<&str>)> = Vec::new();
         let (mut batch, mut starts, mut ends) = (Vec::new(), Vec::new(), Vec::new());
@@ -77,7 +77,7 @@ impl Stress {
         }
         let width = batch.iter().map(Vec::len).max().unwrap_or(0);
         batch.iter_mut().for_each(|ids| ids.resize(width, 0));
-        let logits = if batch.is_empty() { Vec::new() } else { networks.homographs(&batch, &starts, &ends) };
+        let logits = if batch.is_empty() { Vec::new() } else { networks.homographs(&batch, &starts, &ends)? };
         let mut logits = logits.into_iter();
         let mut out = String::with_capacity(sentence.len() + found.len());
         let mut done = 0;
@@ -91,11 +91,11 @@ impl Stress {
             out += variant;
             done = end;
         }
-        out + &sentence[done..]
+        Ok(out + &sentence[done..])
     }
 
     /// Stresses the words that have no stress yet and restores "ё", by the exceptions, else by the network.
-    pub fn accentuate(&self, sentence: &str, networks: &mut dyn Networks) -> String {
+    pub fn accentuate(&self, sentence: &str, networks: &mut dyn Networks) -> Result<String, String> {
         // The network gets every piece's letters, those of spaces and punctuation too, as in the model's package.
         let (mut tokens, mut letters) = (Vec::new(), Vec::new());
         for piece in pieces(sentence) {
@@ -108,7 +108,7 @@ impl Stress {
                 tokens.push((if i < last { format!("{part}-") } else { part.to_string() }, stressed));
             }
         }
-        let logits = networks.stresses(&letters);
+        let logits = networks.stresses(&letters)?;
         let mut out = String::with_capacity(sentence.len() * 5 / 4);
         for (((token, stressed), letters), (stress, yo)) in tokens.into_iter().zip(&letters).zip(logits) {
             out += &match (token.contains('+'), token.contains('ё')) {
@@ -121,7 +121,7 @@ impl Stress {
                 },
             };
         }
-        out
+        Ok(out)
     }
 
     /// The homograph network's token ids (`SimpleBertTokenizer`): WordPiece, the case kept. `text` holds only what

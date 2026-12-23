@@ -25,16 +25,16 @@ fn sure(at: usize) -> Vec<f32> {
 }
 
 impl Networks for Fake {
-    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Vec<f32> {
+    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Result<Vec<f32>, String> {
         (self.ids, self.starts, self.ends) = (ids.to_vec(), starts.to_vec(), ends.to_vec());
-        self.logits.clone()
+        Ok(self.logits.clone())
     }
 
-    fn stresses(&mut self, words: &[String]) -> Vec<(Vec<f32>, Vec<f32>)> {
+    fn stresses(&mut self, words: &[String]) -> Result<Vec<Logits>, String> {
         self.words = words.to_vec();
         let answer =
             |w: &String| self.stresses.iter().find(|s| s.0 == w).map_or((vec![0.0; 20], vec![0.0; 20]), |s| (sure(s.1), sure(s.2)));
-        words.iter().map(answer).collect()
+        Ok(words.iter().map(answer).collect())
     }
 }
 
@@ -92,7 +92,7 @@ fn symbols_and_types_of_two_sentences() {
 fn a_homograph_by_the_network() {
     let mut nets = Fake { logits: vec![-1.0, 1.0], ..Fake::default() };
     let text = "старый замок. закрой замок, замокни";
-    assert_eq!(small().homographs(text, &mut nets), "старый з+амок. закрой зам+ок, замокни");
+    assert_eq!(small().homographs(text, &mut nets).unwrap(), "старый з+амок. закрой зам+ок, замокни");
     // [CLS] Старый [HOMO] замок [/HOMO] . закрой замок , замокни . [SEP]; the shorter one is padded.
     assert_eq!(nets.ids[0], [2, 7, 8, 4, 6, 5, 9, 1, 6, 11, 1, 9, 3]);
     assert_eq!(nets.ids[1].len(), nets.ids[0].len());
@@ -102,17 +102,17 @@ fn a_homograph_by_the_network() {
 #[test]
 fn an_undecided_network_takes_the_first_variant() {
     let mut nets = Fake { logits: vec![0.0], ..Fake::default() };
-    assert_eq!(small().homographs("все", &mut nets), "вс+е");
+    assert_eq!(small().homographs("все", &mut nets).unwrap(), "вс+е");
 }
 
 #[test]
 fn a_phrase_decides_without_the_network() {
     let mut nets = Fake::default();
-    assert_eq!(small().homographs("закрой на замок", &mut nets), "закрой на зам+ок");
+    assert_eq!(small().homographs("закрой на замок", &mut nets).unwrap(), "закрой на зам+ок");
     assert!(nets.ids.is_empty());
     // "на" is the end of another word: not the phrase.
     nets.logits = vec![-1.0];
-    assert_eq!(small().homographs("стена замок", &mut nets), "стена з+амок");
+    assert_eq!(small().homographs("стена замок", &mut nets).unwrap(), "стена з+амок");
 }
 
 #[test]
@@ -126,26 +126,26 @@ fn a_homographs_context_is_cleaned() {
 fn stresses_by_the_network() {
     let mut nets = Fake { stresses: vec![("пришел", 1, 1), ("кто", 0, 0), ("потом", 1, 0)], ..Fake::default() };
     let stress = small();
-    assert_eq!(stress.accentuate("кто-то пришел, потом ушла – в лес.", &mut nets), "кт+о-то приш+ёл, пот+ом ушла – в л+ес.");
+    assert_eq!(stress.accentuate("кто-то пришел, потом ушла – в лес.", &mut nets).unwrap(), "кт+о-то приш+ёл, пот+ом ушла – в л+ес.");
     assert_eq!(nets.words[..4], ["кто", "то", "", "пришел"]);
-    assert_eq!(stress.accentuate("ёлка", &mut nets), "+ёлка");
-    assert_eq!(stress.accentuate("вс+ё з+амок", &mut nets), "вс+ё з+амок");
+    assert_eq!(stress.accentuate("ёлка", &mut nets).unwrap(), "+ёлка");
+    assert_eq!(stress.accentuate("вс+ё з+амок", &mut nets).unwrap(), "вс+ё з+амок");
 }
 
 #[test]
 fn stresses_by_the_exceptions() {
-    assert_eq!(small().accentuate("гомер алена", &mut Fake::default()), "гом+ер ал+ёна");
-    assert_eq!(small().accentuate("…гомер –алена", &mut Fake::default()), "…гом+ер –ал+ёна", "a mark glued before the word");
+    assert_eq!(small().accentuate("гомер алена", &mut Fake::default()).unwrap(), "гом+ер ал+ёна");
+    assert_eq!(small().accentuate("…гомер –алена", &mut Fake::default()).unwrap(), "…гом+ер –ал+ёна", "a mark glued before the word");
 }
 
 #[test]
 fn a_sentence_with_a_number_to_the_networks_input() {
     let front = FrontEnd { stress: small() };
     let mut nets = Fake { stresses: vec![("сорок", 0, 0), ("лет", 0, 0)], ..Fake::default() };
-    let input = front.input("40\u{A0}лет!", &mut nets).unwrap();
+    let input = front.input("40\u{A0}лет!", &mut nets).unwrap().unwrap();
     assert_eq!(input.ids, ids("с+орок л+ет!"));
     assert_eq!(input.type_ids, vec![5; 14]);
-    assert!(front.input("* * *", &mut nets).is_none());
+    assert!(front.input("* * *", &mut nets).unwrap().is_none());
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn words(text: &str) -> Vec<&str> {
 }
 
 impl Networks for FromReference<'_> {
-    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Vec<f32> {
+    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Result<Vec<f32>, String> {
         for (ids, (start, end)) in ids.iter().zip(starts.iter().zip(ends)) {
             assert_eq!((ids[*start as usize], ids[*end as usize]), (83828, 83829), "[HOMO] and [/HOMO]");
             self.asked.push(ids[..=ids.iter().rposition(|&id| id != 0).unwrap()].to_vec());
@@ -266,10 +266,10 @@ impl Networks for FromReference<'_> {
             let word = rest.split_once(" [/HOMO]").unwrap().0;
             if expected[words(before).len()] == (self.second)(word) { 5.0 } else { -5.0 }
         };
-        self.reference.get("homo_inputs").list().iter().map(answer).collect()
+        Ok(self.reference.get("homo_inputs").list().iter().map(answer).collect())
     }
 
-    fn stresses(&mut self, asked: &[String]) -> Vec<(Vec<f32>, Vec<f32>)> {
+    fn stresses(&mut self, asked: &[String]) -> Result<Vec<Logits>, String> {
         let mut expected = words(self.reference.get("stressed").str()).into_iter();
         let answer = |word: &String| {
             let Some(expected) = (!word.is_empty()).then(|| expected.next().unwrap()) else { return (vec![0.0; 20], vec![0.0; 20]) };
@@ -279,7 +279,7 @@ impl Networks for FromReference<'_> {
             let yo = word.chars().zip(plain.chars()).filter(|(c, _)| *c == 'е').position(|(_, e)| e == 'ё');
             (stress, sure(yo.map_or(0, |i| i + 1)))
         };
-        asked.iter().map(answer).collect()
+        Ok(asked.iter().map(answer).collect())
     }
 }
 
@@ -318,11 +318,11 @@ fn references_around_the_networks() {
     for r in &refs {
         let text = r.get("text").str();
         let mut nets = FromReference { reference: r, second: &second, asked: Vec::new() };
-        let homo = front.stress.homographs(r.get("prepared").str(), &mut nets);
+        let homo = front.stress.homographs(r.get("prepared").str(), &mut nets).unwrap();
         assert_eq!(homo, r.get("homo").str());
         assert_eq!(nets.asked, r.get("homo_inputs").list().iter().map(|i| i.get("ids").ints()).collect::<Vec<_>>(), "{text}");
-        assert_eq!(front.stress.accentuate(&homo, &mut nets), r.get("stressed").str());
-        let input = front.input(text, &mut nets).unwrap();
+        assert_eq!(front.stress.accentuate(&homo, &mut nets).unwrap(), r.get("stressed").str());
+        let input = front.input(text, &mut nets).unwrap().unwrap();
         assert_eq!((input.ids, input.type_ids), (r.get("ids").ints(), r.get("type_ids").ints()), "{text}");
     }
 }
