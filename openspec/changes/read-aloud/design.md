@@ -81,7 +81,8 @@ still open). The machine was an **M2 Max** MacBook Pro (macOS 15.7, other builds
 | Memory | 266 MB loaded, 293 MB after 30 sentences, 360 MB at the peak, 60 MB after unloading | — |
 | Added to a stripped binary (`bench`, 3.9 MB → 33.8 MB) | **29.9 MB** (28.5 MiB), 9.0 MB zipped | ≤ 25 MB: **over** |
 
-The M1 is expected within the time budgets, not measured: the same networks and PyTorch give RTF 0.057 on the older
+The maintainer accepted the M2 Max in place of the M1 (2026-12-23). The M1 is expected within the time budgets, not
+measured: the same networks and PyTorch give RTF 0.057 on the older
 A10X (iPad Pro 10.5, the iOS app's spike).
 
 What could shrink the runtime:
