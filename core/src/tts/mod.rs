@@ -18,7 +18,10 @@ use std::sync::OnceLock;
 use crate::model::{Book, Locator};
 use crate::settings::{DEFAULT_TTS_SPEED, TTS_SPEEDS};
 pub use text::{Utterance, UtteranceKind, book_language, chapter_utterances, utterance_at};
-pub use voices::{VOICE_PACKS, VoiceEngine, VoicePack, file_sha256, is_installed, pack_dir, pack_for, verify_sha256};
+pub use voices::{
+    DEFAULT_PROSODY, ProsodyProfile, VOICE_PACKS, VoiceEngine, VoicePack, file_sha256, is_installed, pack_dir, pack_for, prosody_for,
+    verify_sha256,
+};
 
 /// Mono floating-point PCM audio returned by a [`TtsBackend`].
 #[derive(Debug, Clone, PartialEq)]
@@ -54,9 +57,26 @@ impl fmt::Display for TtsError {
 
 impl std::error::Error for TtsError {}
 
+/// A selectable speaker voice exposed by a [`TtsBackend`] or its `manifest.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceOption {
+    pub id: String,
+    pub label: String,
+}
+
 /// Pluggable offline speech synthesis backend (Silero ONNX, Kokoro ONNX, or mock in tests).
 pub trait TtsBackend: Send {
     fn synthesize(&mut self, text: &str, speed: f32) -> Result<AudioBuffer, TtsError>;
+
+    /// Switches speaker voice in-place without reloading the model. Returns `true` if the voice was accepted.
+    fn set_voice(&mut self, _voice_id: &str) -> bool {
+        false
+    }
+
+    /// Lists curated selectable voices for this backend (empty or 1 item hides the voice picker).
+    fn voices(&self) -> Vec<VoiceOption> {
+        Vec::new()
+    }
 }
 
 /// Initializes ONNX Runtime dynamically once (`FORZAC_ORT` env var, explicit path, `lib/forzac/libonnxruntime.so`, or

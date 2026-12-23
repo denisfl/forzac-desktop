@@ -163,6 +163,8 @@ impl From<ForzacSettings> for Settings {
             margins: pick(&Margins::ALL, s.margins),
             turning: pick(&Turning::ALL, s.turning),
             tts_speed: crate::settings::DEFAULT_TTS_SPEED,
+            tts_voice_ru: crate::settings::DEFAULT_TTS_VOICE_RU.to_owned(),
+            tts_voice_en: crate::settings::DEFAULT_TTS_VOICE_EN.to_owned(),
         }
     }
 }

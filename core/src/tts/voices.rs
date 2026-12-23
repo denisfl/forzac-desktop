@@ -36,8 +36,47 @@ pub struct VoiceFile {
     pub sha256: &'static str,
 }
 
+/// Per-language TTS prosody, clause-splitting, audio queue, and silence-trimming constants.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProsodyProfile {
+    /// Soft target length (in characters) before a long sentence is split at clause punctuation.
+    pub max_clause_chars: usize,
+    /// Maximum synthesised audio chunks queued ahead in the audio output sink.
+    pub queue_depth: usize,
+    /// Inter-utterance pauses in milliseconds (before speed scaling).
+    pub chapter_pause_ms: f32,
+    pub paragraph_pause_ms: f32,
+    pub dialogue_pause_ms: f32,
+    pub sentence_pause_ms: f32,
+    pub clause_pause_ms: f32,
+    pub eof_pause_ms: f32,
+    /// Windowed RMS amplitude threshold and edge padding/fades for `trim_and_pad`.
+    pub rms_threshold: f32,
+    pub lead_ms: usize,
+    pub tail_ms: usize,
+    pub fade_in_ms: usize,
+    pub fade_out_ms: usize,
+}
+
+/// Default prosody profile (exact original tuned English / Kokoro-82M settings).
+pub const DEFAULT_PROSODY: ProsodyProfile = ProsodyProfile {
+    max_clause_chars: 130,
+    queue_depth: 4,
+    chapter_pause_ms: 1500.0,
+    paragraph_pause_ms: 880.0,
+    dialogue_pause_ms: 580.0,
+    sentence_pause_ms: 430.0,
+    clause_pause_ms: 190.0,
+    eof_pause_ms: 120.0,
+    rms_threshold: 0.012,
+    lead_ms: 15,
+    tail_ms: 20,
+    fade_in_ms: 8,
+    fade_out_ms: 10,
+};
+
 /// Metadata for one downloadable offline voice pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoicePack {
     /// Two-letter BCP 47 language code (`"ru"`, `"en"`).
     pub lang: &'static str,
@@ -52,6 +91,8 @@ pub struct VoicePack {
     pub files: &'static [VoiceFile],
     /// Required files that must exist inside `voices/<lang>/` for the pack to be considered installed.
     pub required_files: &'static [&'static str],
+    /// Language-specific prosody, clause splitting, queue depth, and silence trimming constants.
+    pub prosody: ProsodyProfile,
 }
 
 /// Built-in v1 voice packs (100% MPL-2.0 compatible: MIT / Apache-2.0).
@@ -61,9 +102,26 @@ pub const VOICE_PACKS: &[VoicePack] = &[
         id: "silero-v5-cis-ru",
         engine: VoiceEngine::SileroV5Cis,
         name: "Russian voice",
-        size_mb: 65,
-        files: &[],
-        required_files: &["model.onnx"],
+        size_mb: 113,
+        files: &[
+            VoiceFile {
+                name: "model.onnx",
+                url: "https://github.com/Gandalf-Rus/reader-voices/releases/download/voices-ru-v1/model.onnx",
+                sha256: "099e92cedcb884bb161c1bdc835cbb25b0b34b8a227fef829802ec147ae52c86",
+            },
+            VoiceFile {
+                name: "stress_ru.bin",
+                url: "https://github.com/Gandalf-Rus/reader-voices/releases/download/voices-ru-v1/stress_ru.bin",
+                sha256: "2496431eaae78b3ee5e18444163e8440687af8a775d4d13f0a07699534defe63",
+            },
+            VoiceFile {
+                name: "manifest.json",
+                url: "https://github.com/Gandalf-Rus/reader-voices/releases/download/voices-ru-v1/manifest.json",
+                sha256: "675e3b788584f40805ec38516aa514d5223026cb866761bc5761ed71e79ad763",
+            },
+        ],
+        required_files: &["model.onnx", "manifest.json", "stress_ru.bin"],
+        prosody: ProsodyProfile { max_clause_chars: 420, rms_threshold: 0.008, tail_ms: 35, fade_out_ms: 15, ..DEFAULT_PROSODY },
     },
     VoicePack {
         lang: "en",
@@ -83,12 +141,38 @@ pub const VOICE_PACKS: &[VoicePack] = &[
                 sha256: "",
             },
             VoiceFile {
+                name: "am_michael.bin",
+                url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_michael.bin",
+                sha256: "",
+            },
+            VoiceFile {
+                name: "am_santa.bin",
+                url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_santa.bin",
+                sha256: "",
+            },
+            VoiceFile {
+                name: "bf_alice.bin",
+                url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_alice.bin",
+                sha256: "",
+            },
+            VoiceFile {
+                name: "bf_isabella.bin",
+                url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_isabella.bin",
+                sha256: "",
+            },
+            VoiceFile {
+                name: "bm_daniel.bin",
+                url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bm_daniel.bin",
+                sha256: "",
+            },
+            VoiceFile {
                 name: "lexicon_en.bin",
                 url: "https://raw.githubusercontent.com/hexgrad/misaki/main/misaki/data/us_gold.json",
                 sha256: "",
             },
         ],
         required_files: &["model.int8.onnx", "voices.bin", "lexicon_en.bin"],
+        prosody: DEFAULT_PROSODY,
     },
 ];
 
@@ -105,6 +189,11 @@ pub fn voice_label(pack: &VoicePack) -> &'static str {
 pub fn pack_for(lang: &str) -> Option<&'static VoicePack> {
     let base = lang.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
     VOICE_PACKS.iter().find(|p| p.lang == base)
+}
+
+/// Returns the prosody profile for `lang`, falling back to [`DEFAULT_PROSODY`] for unknown languages.
+pub fn prosody_for(lang: &str) -> &'static ProsodyProfile {
+    pack_for(lang).map_or(&DEFAULT_PROSODY, |p| &p.prosody)
 }
 
 /// Directory holding a language's voice pack under `voices_root` (e.g. `$XDG_DATA_HOME/forzac/voices/<lang>`).

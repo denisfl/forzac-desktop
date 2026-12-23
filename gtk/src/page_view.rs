@@ -426,9 +426,9 @@ impl PageView {
             page: 0,
             locator: Locator { chapter, ..at },
             to_last: false,
+            theme: settings.theme_index(system_dark),
             settings,
             system_dark,
-            theme: settings.theme_index(system_dark),
             nodes: HashMap::new(),
             areas: HashMap::new(),
             focus: None,
@@ -1051,17 +1051,68 @@ impl PageView {
         self.with(|s| s.settings.tts_speed = speed_index);
     }
 
-    /// Ensures `at` is visible on screen (turning the page or scrolling if it left the visible words) without adding a
-    /// jump to the `← Back` stack.
-    pub fn show_tts_locator(&self, at: Locator) {
+    /// Updates only the remembered Russian TTS speaker ID without re-typesetting the book.
+    pub fn set_tts_voice_ru(&self, voice: String) {
+        self.with(|s| s.settings.tts_voice_ru = voice);
+    }
+
+    /// Updates only the remembered English TTS speaker ID without re-typesetting the book.
+    pub fn set_tts_voice_en(&self, voice: String) {
+        self.with(|s| s.settings.tts_voice_en = voice);
+    }
+
+    /// Ensures `[start, end)` is visible on screen (turning the page or scrolling only if none of its words are
+    /// currently visible) without adding a jump to the `← Back` stack.
+    pub fn show_tts_locator(&self, start: Locator, end: Locator) {
         let h = WidgetExt::height(self) as f32;
         let visible = self.with(|s| {
             let words = Self::shown_words(s, h);
-            words.iter().any(|w| at >= w.start && at <= w.end)
+            words.iter().any(|w| w.end > start && w.start < end)
         });
         if !visible {
-            self.show(at);
+            self.show(start);
         }
+    }
+
+    /// When a spoken utterance `[start, end)` starts on the current page in paged mode and continues onto the next
+    /// page, returns `(visible_share, next_page_locator)` so TTS can turn the page right after the last visible word.
+    pub fn tts_page_break(&self, start: Locator, end: Locator) -> Option<(f32, Locator)> {
+        if start.chapter != end.chapter || start.block != end.block || end.offset <= start.offset {
+            return None;
+        }
+        let h = WidgetExt::height(self) as f32;
+        self.with(|s| {
+            if s.mode == Mode::Scroll {
+                return None;
+            }
+            let (last_start, last_end) = {
+                let words = Self::shown_words(s, h);
+                let last_w = words.iter().rfind(|w| w.end > start && w.start < end)?;
+                (last_w.start, last_w.end)
+            };
+            if last_end >= end || last_end.chapter != start.chapter || last_end.block != start.block {
+                return None;
+            }
+            let layout = s.layout.as_ref().filter(|l| l.chapter == start.chapter)?;
+            let cur_page = layout.page_of(last_start);
+            let next_page = cur_page + 1;
+            if next_page >= layout.pages.len() {
+                return None;
+            }
+            let next_loc = layout.page_start(next_page);
+            if next_loc >= end {
+                return None;
+            }
+            let total = (end.offset - start.offset) as f32;
+            let visible = (last_end.offset.saturating_sub(start.offset)) as f32;
+            let share = (visible / total).clamp(0.15, 0.98);
+            Some((share, next_loc))
+        })
+    }
+
+    /// Turns to the page containing `at` without touching the `← Back` jump stack.
+    pub fn show_tts_page_of(&self, at: Locator) {
+        self.show(at);
     }
 
     /// How long since the page last changed (since the view was created, if it has not).
@@ -1110,7 +1161,7 @@ impl PageView {
     }
 
     pub fn settings(&self) -> Settings {
-        self.with(|s| Settings { turning: if s.mode == Mode::Scroll { Turning::Scroll } else { Turning::Slide }, ..s.settings })
+        self.with(|s| Settings { turning: if s.mode == Mode::Scroll { Turning::Scroll } else { Turning::Slide }, ..s.settings.clone() })
     }
 
     /// Applies `settings`: a new theme only redraws; the page style changes re-typeset at the next frame, keeping the
@@ -1195,7 +1246,8 @@ impl PageView {
         }
         self.with(|s| {
             // The page style depends on the mode: "Scroll" is never a spread.
-            let settings = Settings { turning: if s.mode == Mode::Scroll { Turning::Scroll } else { Turning::Slide }, ..s.settings };
+            let settings =
+                Settings { turning: if s.mode == Mode::Scroll { Turning::Scroll } else { Turning::Slide }, ..s.settings.clone() };
             let style = settings.page_style(w, h);
             let spread = settings.spread(w, h);
             s.inset = settings.spread_inset(w, h);

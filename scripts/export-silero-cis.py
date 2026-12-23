@@ -366,7 +366,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Export Silero v5_cis_base (MIT) to a Forzac ONNX voice pack.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. ~/.local/share/forzac/voices/ru)")
     parser.add_argument("--checkpoint", type=pathlib.Path, help="Local v5_cis_base.pt path (downloaded automatically if omitted)")
-    parser.add_argument("--speaker", default="ru_dmitriy", help="Default Russian speaker id")
+    parser.add_argument("--speaker", default="ru_zinaida", help="Default Russian speaker id")
     parser.add_argument("--stress-dict", type=pathlib.Path, help="Optional stress dictionary file to copy as stress_ru.bin")
     args = parser.parse_args()
 

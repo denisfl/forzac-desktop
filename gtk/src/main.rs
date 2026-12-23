@@ -411,7 +411,7 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
         let s = store.borrow();
         (s.position(&book, path).unwrap_or_default(), Settings::load(&s))
     };
-    let view = PageView::new(book, at, settings, appearance::dark());
+    let view = PageView::new(book, at, settings.clone(), appearance::dark());
     view.set_mode(if settings.turning == Turning::Scroll { Mode::Scroll } else { Mode::Slide });
 
     let help = help::Help::new(false);
@@ -571,16 +571,32 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
     let log_tick: LogTick = Rc::default();
     let tts_ctrl = {
         let (v, save, lt) = (view.downgrade(), save_style.clone(), log_tick.clone());
+        let (v2, save2) = (view.downgrade(), save_style.clone());
+        let (v3, save3) = (view.downgrade(), save_style.clone());
         tts::TtsController::new(
             &window,
             &overlay,
             &view,
             menu.clone(),
             view.settings().tts_speed,
+            view.settings().tts_voice_ru.clone(),
+            view.settings().tts_voice_en.clone(),
             move |speed_index| {
                 if let Some(v) = v.upgrade() {
                     v.set_tts_speed(speed_index);
                     save();
+                }
+            },
+            move |voice_id| {
+                if let Some(v) = v2.upgrade() {
+                    v.set_tts_voice_ru(voice_id);
+                    save2();
+                }
+            },
+            move |voice_id| {
+                if let Some(v) = v3.upgrade() {
+                    v.set_tts_voice_en(voice_id);
+                    save3();
                 }
             },
             move || {
@@ -619,7 +635,7 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
             open_settings.clone(),
             tts_ctrl.clone(),
         );
-        let (t1, t2, t3, t4, t5, t6) = (tts.clone(), tts.clone(), tts.clone(), tts.clone(), tts.clone(), tts);
+        let (t1, t2, t3, t4, t5, t6, t7) = (tts.clone(), tts.clone(), tts.clone(), tts.clone(), tts.clone(), tts.clone(), tts);
         menu.set_actions(menu::Actions {
             // The window closes (saving the position), and the library shows or comes forward.
             back: Box::new(move || {
@@ -634,6 +650,7 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
             tts_prev: Box::new(move || t2.step_sentence(-1)),
             tts_next: Box::new(move || t3.step_sentence(1)),
             tts_speed: Box::new(move || t4.cycle_speed()),
+            tts_voice: Box::new(move |id| t7.set_voice(id)),
             tts_stop: Box::new(move || {
                 t5.stop();
             }),

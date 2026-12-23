@@ -86,6 +86,8 @@ impl Theme {
              .bar-bottom {{ box-shadow: inset 0 1px {line}; }}
              .forzac-panel button.bar-aa {{ border: 1px solid {line}; }}
              .forzac-panel button.bar-pill {{ border: 1px solid {line}; }}
+             .forzac-panel .tts-voice-list {{ background-color: {sheet}; border: 1px solid {line}; box-shadow: 0 8px 24px alpha(black, 0.22); }}
+             .forzac-panel .tts-voice-list button.selected {{ background-color: mix({sheet}, {ink}, 0.12); font-weight: 600; }}
              button.tts-pill {{ background-color: {sheet}; color: {ink}; border: 1px solid {line}; box-shadow: 0 4px 16px alpha(black, 0.16); }}
              button.tts-pill:hover {{ background-color: mix({sheet}, {ink}, 0.06); }}
              {cards}"
@@ -161,6 +163,8 @@ const STATIC_CSS: &str = "
     .forzac-panel .bar-page { font-size: 14px; font-weight: 500; font-feature-settings: 'tnum'; }
     .forzac-panel button.bar-aa { min-width: 52px; min-height: 44px; border-radius: 22px; font-family: 'PT Serif'; font-size: 18px; }
     .forzac-panel button.bar-pill { min-height: 36px; padding: 0 14px; border-radius: 18px; font-family: 'Golos Text'; font-size: 13px; font-weight: 500; font-feature-settings: 'tnum'; }
+    .forzac-panel .tts-voice-list { border-radius: 12px; padding: 4px; }
+    .forzac-panel .tts-voice-list button { padding: 4px 10px; border-radius: 8px; min-height: 28px; font-family: 'Golos Text'; font-size: 13px; }
     button.tts-pill { min-height: 36px; padding: 8px 18px; border-radius: 18px; font-family: 'Golos Text'; font-size: 13px; font-weight: 500; outline: none; }
 ";
 

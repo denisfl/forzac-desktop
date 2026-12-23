@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use super::VoiceOption;
 use super::stress_ru::StressDict;
 #[cfg(feature = "tts-onnx")]
 use super::{AudioBuffer, TtsBackend, TtsError};
@@ -16,6 +17,17 @@ pub const DEFAULT_SYMBOLS: &str = "_~абвгдеёжзийклмнопрсту�
 
 /// Default sample rate of `Silero v5_cis_base`.
 pub const SAMPLE_RATE: u32 = 24_000;
+
+/// Curated Russian speaker presets shown in the UI voice picker (selected by audition).
+pub const CURATED_RU_VOICES: &[(&str, &str)] = &[
+    ("ru_zinaida", "Зинаида"),
+    ("ru_miyau", "Мияу"),
+    ("ru_saida", "Саида"),
+    ("ru_kermen", "Кермен"),
+    ("ru_alfia", "Альфия"),
+    ("ru_safarhuja", "Сафархуджа"),
+    ("ru_igor", "Игорь"),
+];
 
 /// Character-level tokenizer matching a Silero model's symbol vocabulary.
 #[derive(Debug, Clone)]
@@ -42,12 +54,30 @@ impl SileroTokenizer {
     }
 
     /// Converts normalized, `+`-stressed Russian text into `[sos, *ids, eos]` token IDs for ONNX input.
+    /// Maps parentheses `(...)` to `,` (clause pause) and en-dash `–` to `—` since `v5_cis_base` omits `(` / `)` / `–`.
     pub fn encode(&self, stressed_text: &str) -> Vec<i64> {
         let mut ids = Vec::with_capacity(stressed_text.chars().count() + 4);
         ids.push(self.sos_id);
-        for ch in stressed_text.chars() {
+        let comma_id = self.vocab.get(&',').copied();
+        let dash_id = self.vocab.get(&'—').copied();
+        let chars: Vec<char> = stressed_text.chars().collect();
+        for (i, &ch) in chars.iter().enumerate() {
             let lc = ch.to_lowercase().next().unwrap_or(ch);
-            if let Some(&id) = self.vocab.get(&lc) {
+            if matches!(lc, '(' | ')') {
+                if let Some(cid) = comma_id {
+                    let next_is_punct = chars[i + 1..]
+                        .iter()
+                        .find(|c| !c.is_whitespace())
+                        .is_some_and(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '—' | '–' | ')'));
+                    if ids.last() != Some(&cid) && ids.len() > 1 && !next_is_punct {
+                        ids.push(cid);
+                    }
+                }
+            } else if lc == '–' {
+                if let Some(did) = dash_id {
+                    ids.push(did);
+                }
+            } else if let Some(&id) = self.vocab.get(&lc) {
                 ids.push(id);
             } else if lc.is_whitespace() {
                 ids.push(self.space_id);
@@ -86,24 +116,51 @@ pub fn resample_speed(samples: &[f32], speed: f32) -> Vec<f32> {
 pub struct SileroManifest {
     pub tokenizer: SileroTokenizer,
     pub speaker_id: i64,
+    pub speakers: HashMap<String, i64>,
     pub sample_rate: u32,
+    /// Optional base speed multiplier applied on top of user speed preset (`1.0` when omitted).
+    pub base_speed: f32,
 }
 
-/// Parses `manifest.json` (`symbols`, `sos_id`, `eos_id`, `default_speaker`, `speakers`, `sample_rate`), falling back
-/// cleanly to defaults when fields are absent.
+impl SileroManifest {
+    /// Returns curated Russian voices that exist in this manifest's `speakers` map.
+    pub fn curated_voices(&self) -> Vec<VoiceOption> {
+        CURATED_RU_VOICES
+            .iter()
+            .filter(|(id, _)| self.speakers.contains_key(*id))
+            .map(|(id, label)| VoiceOption { id: (*id).to_owned(), label: (*label).to_owned() })
+            .collect()
+    }
+}
+
+/// Parses `manifest.json` (`symbols`, `sos_id`, `eos_id`, `default_speaker`, `speakers`, `sample_rate`, `base_speed`),
+/// falling back cleanly to defaults when fields are absent.
 pub fn load_manifest(pack_dir: &Path) -> SileroManifest {
     let Ok(raw) = std::fs::read_to_string(pack_dir.join("manifest.json")) else {
-        return SileroManifest { tokenizer: SileroTokenizer::from_symbols(DEFAULT_SYMBOLS), speaker_id: 14, sample_rate: SAMPLE_RATE };
+        return SileroManifest {
+            tokenizer: SileroTokenizer::from_symbols(DEFAULT_SYMBOLS),
+            speaker_id: 57,
+            speakers: HashMap::new(),
+            sample_rate: SAMPLE_RATE,
+            base_speed: 1.0,
+        };
     };
     let sos_id = parse_json_int(&raw, "\"sos_id\"").unwrap_or(2);
     let eos_id = parse_json_int(&raw, "\"eos_id\"").unwrap_or(1);
     let sample_rate = parse_json_int(&raw, "\"sample_rate\"").map_or(SAMPLE_RATE, |v| v as u32);
+    let base_speed = parse_json_float(&raw, "\"base_speed\"").unwrap_or(1.0).clamp(0.75, 1.5);
     let vocab = parse_json_char_map(&raw, "\"symbols\"");
     let tokenizer =
         if vocab.is_empty() { SileroTokenizer::from_symbols(DEFAULT_SYMBOLS) } else { SileroTokenizer::from_map(vocab, sos_id, eos_id) };
-    let default_speaker = parse_json_str(&raw, "\"default_speaker\"").unwrap_or_else(|| "ru_dmitriy".to_owned());
-    let speaker_id = parse_json_str_int_map(&raw, "\"speakers\"").get(&default_speaker).copied().unwrap_or(14);
-    SileroManifest { tokenizer, speaker_id, sample_rate }
+    let default_speaker = parse_json_str(&raw, "\"default_speaker\"").unwrap_or_else(|| "ru_zinaida".to_owned());
+    let speakers = parse_json_str_int_map(&raw, "\"speakers\"");
+    let speaker_id = speakers.get(&default_speaker).copied().unwrap_or(57);
+    SileroManifest { tokenizer, speaker_id, speakers, sample_rate, base_speed }
+}
+
+/// Lists curated Russian voices available in `pack_dir` without loading the ONNX model.
+pub fn curated_voices(pack_dir: &Path) -> Vec<VoiceOption> {
+    load_manifest(pack_dir).curated_voices()
 }
 
 fn parse_json_int(raw: &str, key: &str) -> Option<i64> {
@@ -111,6 +168,13 @@ fn parse_json_int(raw: &str, key: &str) -> Option<i64> {
     let rest = raw[pos + key.len()..].trim_start().strip_prefix(':')?.trim_start();
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(rest.len());
     rest[..end].parse::<i64>().ok()
+}
+
+fn parse_json_float(raw: &str, key: &str) -> Option<f32> {
+    let pos = raw.find(key)?;
+    let rest = raw[pos + key.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(rest.len());
+    rest[..end].parse::<f32>().ok()
 }
 
 fn parse_json_str(raw: &str, key: &str) -> Option<String> {
@@ -164,7 +228,10 @@ pub struct SileroBackend {
     dict: StressDict,
     tokenizer: SileroTokenizer,
     speaker_id: i64,
+    speakers: HashMap<String, i64>,
+    curated: Vec<VoiceOption>,
     sample_rate: u32,
+    base_speed: f32,
 }
 
 #[cfg(feature = "tts-onnx")]
@@ -182,6 +249,7 @@ impl SileroBackend {
             StressDict::new()
         };
         let manifest = load_manifest(pack_dir);
+        let curated = manifest.curated_voices();
         let env = super::init_ort(ort_lib)?;
         let session = ort::session::Session::builder(env)
             .map_err(|e| TtsError::Synthesis(e.to_string()))?
@@ -195,7 +263,16 @@ impl SileroBackend {
             .map_err(|e| TtsError::Synthesis(e.to_string()))?
             .commit_from_file(&model_path)
             .map_err(|e| TtsError::Synthesis(e.to_string()))?;
-        Ok(Self { session, dict, tokenizer: manifest.tokenizer, speaker_id: manifest.speaker_id, sample_rate: manifest.sample_rate })
+        Ok(Self {
+            session,
+            dict,
+            tokenizer: manifest.tokenizer,
+            speaker_id: manifest.speaker_id,
+            speakers: manifest.speakers,
+            curated,
+            sample_rate: manifest.sample_rate,
+            base_speed: manifest.base_speed,
+        })
     }
 }
 
@@ -208,8 +285,8 @@ impl TtsBackend for SileroBackend {
         }
         let ids_t = ort::value::Tensor::from_array(([1usize, ids.len()], ids)).map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let spk_t = ort::value::Tensor::from_array(([1usize], vec![self.speaker_id])).map_err(|e| TtsError::Synthesis(e.to_string()))?;
-        let spd_t =
-            ort::value::Tensor::from_array(([1usize], vec![speed.clamp(0.5, 2.5)])).map_err(|e| TtsError::Synthesis(e.to_string()))?;
+        let eff_speed = (speed * self.base_speed).clamp(0.5, 2.5);
+        let spd_t = ort::value::Tensor::from_array(([1usize], vec![eff_speed])).map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let outputs = self
             .session
             .run(ort::inputs![
@@ -220,5 +297,18 @@ impl TtsBackend for SileroBackend {
             .map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let (_, slice) = outputs[0].try_extract_tensor::<f32>().map_err(|e| TtsError::Synthesis(e.to_string()))?;
         Ok(AudioBuffer { samples: slice.to_vec(), sample_rate: self.sample_rate })
+    }
+
+    fn set_voice(&mut self, voice_id: &str) -> bool {
+        if let Some(&id) = self.speakers.get(voice_id) {
+            self.speaker_id = id;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn voices(&self) -> Vec<VoiceOption> {
+        self.curated.clone()
     }
 }

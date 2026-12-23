@@ -44,14 +44,16 @@ pub fn announcement_language(book_lang: &str) -> Language {
 /// All speakable utterances in `chapter` of `book`, in reading order.
 pub fn chapter_utterances(book: &Book, chapter: usize) -> Vec<Utterance> {
     let Some(ch) = book.chapters.get(chapter) else { return Vec::new() };
-    let ann_lang = announcement_language(&book_language(book));
+    let lang = book_language(book);
+    let ann_lang = announcement_language(&lang);
+    let max_clause_chars = super::voices::prosody_for(&lang).max_clause_chars;
     let tr = |english| tr_in(ann_lang, english);
     let mut out = Vec::new();
     for (block_idx, block) in ch.blocks.iter().enumerate() {
         let loc = |offset| Locator { chapter, block: block_idx, offset };
         match block {
             Block::EmptyLine => {}
-            Block::Heading { text, .. } => split_styled(text, chapter, block_idx, false, &mut out),
+            Block::Heading { text, .. } => split_styled(text, chapter, block_idx, false, max_clause_chars, &mut out),
             Block::Paragraph { text, kind } => {
                 if *kind == Kind::Code {
                     out.push(Utterance {
@@ -62,7 +64,7 @@ pub fn chapter_utterances(book: &Book, chapter: usize) -> Vec<Utterance> {
                     });
                 } else {
                     let is_list = matches!(kind, Kind::ListItem(_));
-                    split_styled(text, chapter, block_idx, is_list, &mut out);
+                    split_styled(text, chapter, block_idx, is_list, max_clause_chars, &mut out);
                 }
             }
             Block::TableRow { table, row } => {
@@ -96,7 +98,14 @@ pub fn utterance_at(utterances: &[Utterance], at: Locator) -> Option<usize> {
 
 /// Cleans `styled` (dropping note markers, soft hyphens, and formula placeholders) while recording each output
 /// character's byte span in `styled.text`, then splits it into sentences.
-fn split_styled(styled: &StyledText, chapter: usize, block: usize, strip_list_bullet: bool, out: &mut Vec<Utterance>) {
+fn split_styled(
+    styled: &StyledText,
+    chapter: usize,
+    block: usize,
+    strip_list_bullet: bool,
+    max_clause_chars: usize,
+    out: &mut Vec<Utterance>,
+) {
     let raw = styled.text.as_str();
     if raw.is_empty() {
         return;
@@ -171,7 +180,7 @@ fn split_styled(styled: &StyledText, chapter: usize, block: usize, strip_list_bu
             let is_period = ch == '.' && end_idx == idx;
 
             if (at_end || followed_by_space) && !(is_period && is_non_breaking_period(&clean, byte_pos)) {
-                push_segment(&clean, &chars, &map, seg_start_idx, end_idx, chapter, block, out);
+                push_segment(&clean, &chars, &map, seg_start_idx, end_idx, chapter, block, max_clause_chars, out);
                 idx = end_idx + 1;
                 while idx < chars.len() && chars[idx].1.is_whitespace() {
                     idx += 1;
@@ -186,13 +195,9 @@ fn split_styled(styled: &StyledText, chapter: usize, block: usize, strip_list_bu
     }
 
     if seg_start_idx < chars.len() {
-        push_segment(&clean, &chars, &map, seg_start_idx, chars.len() - 1, chapter, block, out);
+        push_segment(&clean, &chars, &map, seg_start_idx, chars.len() - 1, chapter, block, max_clause_chars, out);
     }
 }
-
-/// Soft target length (in characters) before a long sentence is split at clause punctuation (`;`, `:`, `—`, `,`)
-/// so Kokoro's quadratic attention never stalls the lookahead buffer on long sentences.
-const MAX_CLAUSE_CHARS: usize = 130;
 
 #[allow(clippy::too_many_arguments)]
 fn push_segment(
@@ -203,6 +208,7 @@ fn push_segment(
     mut end_idx: usize,
     chapter: usize,
     block: usize,
+    max_clause_chars: usize,
     out: &mut Vec<Utterance>,
 ) {
     while start_idx <= end_idx && chars[start_idx].1.is_whitespace() {
@@ -214,14 +220,14 @@ fn push_segment(
     if start_idx > end_idx {
         return;
     }
-    if end_idx - start_idx + 1 > MAX_CLAUSE_CHARS {
+    if end_idx - start_idx + 1 > max_clause_chars {
         let mid = start_idx + (end_idx - start_idx) / 2;
         let split = (start_idx + 30..end_idx.saturating_sub(20))
-            .filter(|&i| matches!(chars[i].1, ';' | ':' | '—' | ',') && chars.get(i + 1).is_some_and(|c| c.1.is_whitespace()))
+            .filter(|&i| matches!(chars[i].1, ';' | ':' | '—' | ',' | ')') && chars.get(i + 1).is_some_and(|c| c.1.is_whitespace()))
             .min_by_key(|&i| i.abs_diff(mid));
         if let Some(at) = split {
-            push_segment(clean, chars, map, start_idx, at, chapter, block, out);
-            push_segment(clean, chars, map, at + 1, end_idx, chapter, block, out);
+            push_segment(clean, chars, map, start_idx, at, chapter, block, max_clause_chars, out);
+            push_segment(clean, chars, map, at + 1, end_idx, chapter, block, max_clause_chars, out);
             return;
         }
     }

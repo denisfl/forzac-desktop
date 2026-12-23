@@ -48,7 +48,7 @@ All TTS actions SHALL work from the keyboard in any keyboard layout:
 
 In the reading menu (`Enter`) on reflowable books:
 - The top bar (`bar-top`) SHALL include a 48×48 round `.bar-icon` button with a 24×24 Lucide headphones icon immediately to the left of the Contents button, styled identically to it. Clicking it when a voice pack is installed SHALL immediately start narration and close the menu (or toggle pause/resume if TTS is already active).
-- When TTS is active (playing or paused), a compact player row (Previous sentence, Play/Pause, Next sentence, Speed preset, Stop) SHALL appear directly above the book slider inside `bar-bottom`. When TTS is stopped, this row SHALL be hidden.
+- When TTS is active (playing or paused), a compact player row (Previous sentence, Play/Pause, Next sentence, Russian voice selector pill + popover when multiple curated voices are available, Speed preset, Stop) SHALL appear directly above the book slider inside `bar-bottom`. When TTS is stopped, this row SHALL be hidden. The selected Russian voice (`tts-voice-ru`) SHALL persist in settings and switch in-place without reloading the ONNX session.
 - The text selection bar (mouse selection or Vim visual mode `v`) SHALL include a "Read from here" action beside "Highlight · Copy" that dismisses the selection and starts narration from the selected sentence.
 
 No floating toolbar SHALL appear over the reading page while TTS is active.

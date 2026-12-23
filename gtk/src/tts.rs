@@ -25,10 +25,13 @@ use crate::menu::Menu;
 use crate::page_view::PageView;
 
 /// Snapshot of TTS state pushed to the GTK UI (reading menu + page highlight).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiState {
     pub state: PlaybackState,
     pub speed_index: usize,
+    pub voice_id: String,
+    pub voice_label: String,
+    pub voices: Vec<tts::VoiceOption>,
     pub downloading: bool,
     pub download_pct: u8,
 }
@@ -47,6 +50,8 @@ struct PausedTail {
     speed: f32,
 }
 
+type SpawnRequest = (Box<dyn FnOnce() + Send>, std::sync::mpsc::Sender<std::io::Result<JoinHandle<()>>>);
+
 /// Shared worker coordination between GTK main loop and background synthesis/audio thread.
 struct Shared {
     state: Mutex<WorkerState>,
@@ -57,18 +62,22 @@ struct Shared {
     abort_mode: AtomicU8,
     /// Unplayed audio tails saved on Pause / speed change (FIFO), drained immediately before touching ONNX.
     paused_queue: Mutex<VecDeque<PausedTail>>,
+    /// Parked `nice(0)` helper thread channel so `forzac-pulse` never inherits `worker_loop`'s `nice(10)`.
+    normal_spawner: Mutex<std::sync::mpsc::Sender<SpawnRequest>>,
 }
 
 struct WorkerState {
     engine: TtsEngine,
     book: Arc<Book>,
     voices_root: PathBuf,
+    voice_ru: String,
+    voice_en: String,
     quit: bool,
 }
 
 /// Events sent from the background worker to the GTK main loop.
 enum WorkerEvent {
-    Utterance { start: Locator, end: Locator, paused: bool, delay_ms: u64, epoch: u64 },
+    Utterance { start: Locator, end: Locator, paused: bool, delay_ms: u64, dur_ms: u64, epoch: u64 },
     Stopped,
     Error(String),
     LogTick,
@@ -82,10 +91,16 @@ pub struct TtsController {
     menu: Rc<Menu>,
     state: Cell<PlaybackState>,
     speed_index: Cell<usize>,
+    voice_ru: RefCell<String>,
+    voice_en: RefCell<String>,
+    voices_ru: RefCell<Vec<tts::VoiceOption>>,
+    voices_en: RefCell<Vec<tts::VoiceOption>>,
     downloading: Cell<bool>,
     download_cancel: RefCell<Option<Arc<AtomicBool>>>,
     pill: RefCell<Option<gtk::Button>>,
     on_speed: Rc<dyn Fn(usize)>,
+    on_voice_ru: Rc<dyn Fn(String)>,
+    on_voice_en: Rc<dyn Fn(String)>,
     on_log_tick: Rc<dyn Fn()>,
     /// True while TTS itself is turning/scrolling the page so manual-navigation listener ignores it.
     auto_moving: Cell<bool>,
@@ -113,22 +128,48 @@ fn unregister_dispatcher(id: usize) {
 }
 
 impl TtsController {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         window: &gtk::ApplicationWindow,
         overlay: &gtk::Overlay,
         view: &PageView,
         menu: Rc<Menu>,
         initial_speed: usize,
+        initial_voice_ru: String,
+        initial_voice_en: String,
         on_speed: impl Fn(usize) + 'static,
+        on_voice_ru: impl Fn(String) + 'static,
+        on_voice_en: impl Fn(String) + 'static,
         on_log_tick: impl Fn() + 'static,
     ) -> Rc<Self> {
         let voices_root = glib::user_data_dir().join("forzac").join("voices");
+        let voices_ru = tts::silero::curated_voices(&tts::pack_dir(&voices_root, "ru"));
+        let voices_en = tts::kokoro::curated_voices(&tts::pack_dir(&voices_root, "en"));
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel::<SpawnRequest>();
+        // Spawned before `worker_loop` calls `nice(10)` so audio writer threads always run at normal priority.
+        thread::Builder::new()
+            .name("forzac-audio-spawn".into())
+            .spawn(move || {
+                while let Ok((job, reply)) = spawn_rx.recv() {
+                    let res = thread::Builder::new().name("forzac-pulse".into()).spawn(job);
+                    let _ = reply.send(res);
+                }
+            })
+            .ok();
         let shared = Arc::new(Shared {
-            state: Mutex::new(WorkerState { engine: TtsEngine::new(initial_speed), book: view.book(), voices_root, quit: false }),
+            state: Mutex::new(WorkerState {
+                engine: TtsEngine::new(initial_speed),
+                book: view.book(),
+                voices_root,
+                voice_ru: initial_voice_ru.clone(),
+                voice_en: initial_voice_en.clone(),
+                quit: false,
+            }),
             wake: Condvar::new(),
             generation: AtomicU64::new(0),
             abort_mode: AtomicU8::new(ABORT_DISCARD),
             paused_queue: Mutex::new(VecDeque::new()),
+            normal_spawner: Mutex::new(spawn_tx),
         });
 
         let (tx, rx) = std::sync::mpsc::channel::<WorkerEvent>();
@@ -144,10 +185,16 @@ impl TtsController {
             menu,
             state: Cell::new(PlaybackState::Stopped),
             speed_index: Cell::new(initial_speed),
+            voice_ru: RefCell::new(initial_voice_ru),
+            voice_en: RefCell::new(initial_voice_en),
+            voices_ru: RefCell::new(voices_ru),
+            voices_en: RefCell::new(voices_en),
             downloading: Cell::new(false),
             download_cancel: RefCell::new(None),
             pill: RefCell::new(None),
             on_speed: Rc::new(on_speed),
+            on_voice_ru: Rc::new(on_voice_ru),
+            on_voice_en: Rc::new(on_voice_en),
             on_log_tick: Rc::new(on_log_tick),
             auto_moving: Cell::new(false),
             playing_span: Cell::new(None),
@@ -395,21 +442,45 @@ impl TtsController {
 
     fn handle_event(self: &Rc<Self>, ev: WorkerEvent) {
         match ev {
-            WorkerEvent::Utterance { start, end, paused, delay_ms, epoch } => {
+            WorkerEvent::Utterance { start, end, paused, delay_ms, dur_ms, epoch } => {
                 if !self.is_active() || self.shared.generation.load(Ordering::SeqCst) != epoch {
                     return;
                 }
+                let weak = Rc::downgrade(self);
+                let activate = move || {
+                    let Some(ctrl) = weak.upgrade() else { return };
+                    if !ctrl.is_active() || ctrl.shared.generation.load(Ordering::SeqCst) != epoch {
+                        return;
+                    }
+                    ctrl.show_highlight(start, end, paused);
+                    if !paused
+                        && dur_ms > 200
+                        && let Some(view) = ctrl.view.upgrade()
+                        && let Some((share, next_loc)) = view.tts_page_break(start, end)
+                    {
+                        let wait_ms = ((dur_ms as f32) * share).round().max(120.0) as u64 + 120;
+                        let weak2 = Rc::downgrade(&ctrl);
+                        glib::timeout_add_local_once(Duration::from_millis(wait_ms), move || {
+                            let Some(c) = weak2.upgrade() else { return };
+                            if c.state.get() != PlaybackState::Playing
+                                || c.shared.generation.load(Ordering::SeqCst) != epoch
+                                || c.playing_span.get() != Some((start, end))
+                            {
+                                return;
+                            }
+                            if let Some(v) = c.view.upgrade() {
+                                c.auto_moving.set(true);
+                                v.show_tts_page_of(next_loc);
+                                v.set_tts_highlight(Some((start, end, false)));
+                                c.auto_moving.set(false);
+                            }
+                        });
+                    }
+                };
                 if delay_ms >= 20 {
-                    let weak = Rc::downgrade(self);
-                    glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
-                        let Some(ctrl) = weak.upgrade() else { return };
-                        if !ctrl.is_active() || ctrl.shared.generation.load(Ordering::SeqCst) != epoch {
-                            return;
-                        }
-                        ctrl.show_highlight(start, end, paused);
-                    });
+                    glib::timeout_add_local_once(Duration::from_millis(delay_ms), activate);
                 } else {
-                    self.show_highlight(start, end, paused);
+                    activate();
                 }
             }
             WorkerEvent::Stopped => {
@@ -439,7 +510,7 @@ impl TtsController {
         self.playing_span.set(Some((start, end)));
         if let Some(view) = self.view.upgrade() {
             self.auto_moving.set(true);
-            view.show_tts_locator(start);
+            view.show_tts_locator(start, end);
             view.set_tts_highlight(Some((start, end, paused)));
             self.auto_moving.set(false);
         }
@@ -449,10 +520,68 @@ impl TtsController {
         self.show_highlight(u.start, u.end, paused);
     }
 
+    /// Switches the active TTS speaker voice for the current book's language without reloading ONNX.
+    pub fn set_voice(&self, voice_id: String) {
+        let is_ru = self.view.upgrade().is_some_and(|v| tts::book_language(&v.book()).starts_with("ru"));
+        if is_ru {
+            if *self.voice_ru.borrow() == voice_id {
+                return;
+            }
+            *self.voice_ru.borrow_mut() = voice_id.clone();
+        } else {
+            if *self.voice_en.borrow() == voice_id {
+                return;
+            }
+            *self.voice_en.borrow_mut() = voice_id.clone();
+        }
+        self.shared.abort_mode.store(ABORT_DISCARD, Ordering::SeqCst);
+        self.shared.paused_queue.lock().unwrap().clear();
+        {
+            let mut st = self.shared.state.lock().unwrap();
+            if is_ru {
+                st.voice_ru = voice_id.clone();
+            } else {
+                st.voice_en = voice_id.clone();
+            }
+            if self.is_active() {
+                let book = Arc::clone(&st.book);
+                let paused = st.engine.state() == PlaybackState::Paused;
+                if let Some((start, _)) = self.playing_span.get() {
+                    let _ = st.engine.start(&book, start);
+                    if paused {
+                        st.engine.pause();
+                    }
+                }
+            }
+        }
+        if self.is_active() {
+            self.shared.generation.fetch_add(1, Ordering::SeqCst);
+            self.shared.wake.notify_all();
+        }
+        if is_ru {
+            (self.on_voice_ru)(voice_id);
+        } else {
+            (self.on_voice_en)(voice_id);
+        }
+        self.sync_menu();
+    }
+
     fn sync_menu(&self) {
+        let lang = self.view.upgrade().map(|v| tts::book_language(&v.book())).unwrap_or_default();
+        let (voices, voice_id) = if lang.starts_with("ru") {
+            (self.voices_ru.borrow().clone(), self.voice_ru.borrow().clone())
+        } else if lang.starts_with("en") {
+            (self.voices_en.borrow().clone(), self.voice_en.borrow().clone())
+        } else {
+            (Vec::new(), String::new())
+        };
+        let voice_label = voices.iter().find(|v| v.id == voice_id).or_else(|| voices.first()).map(|v| v.label.clone()).unwrap_or_default();
         self.menu.set_tts_state(UiState {
             state: self.state.get(),
             speed_index: self.speed_index.get(),
+            voice_id,
+            voice_label,
+            voices,
             downloading: self.downloading.get(),
             download_pct: 0,
         });
@@ -503,6 +632,9 @@ impl TtsController {
                 Ok(Ok(())) => {
                     ctrl.downloading.set(false);
                     ctrl.download_cancel.borrow_mut().take();
+                    let voices_root = ctrl.shared.state.lock().unwrap().voices_root.clone();
+                    *ctrl.voices_ru.borrow_mut() = tts::silero::curated_voices(&tts::pack_dir(&voices_root, "ru"));
+                    *ctrl.voices_en.borrow_mut() = tts::kokoro::curated_voices(&tts::pack_dir(&voices_root, "en"));
                     ctrl.sync_menu();
                     ctrl.show_ready_pill(pack);
                     glib::ControlFlow::Break
@@ -641,7 +773,7 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
     let mut last_log = Instant::now();
 
     loop {
-        let (epoch, book, voices_root) = {
+        let (epoch, book, voices_root, desired_voice_ru, desired_voice_en) = {
             let mut st = shared.state.lock().unwrap();
             while !st.quit && st.engine.state() != PlaybackState::Playing {
                 // Drop audio stream outside the state lock when paused/stopped so idle CPU is strictly 0%
@@ -657,7 +789,13 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
             if st.quit {
                 return;
             }
-            (shared.generation.load(Ordering::SeqCst), Arc::clone(&st.book), st.voices_root.clone())
+            (
+                shared.generation.load(Ordering::SeqCst),
+                Arc::clone(&st.book),
+                st.voices_root.clone(),
+                st.voice_ru.clone(),
+                st.voice_en.clone(),
+            )
         };
 
         // Reset sink immediately on jump, pause/resume, or speed change (<1 ms cancel).
@@ -675,11 +813,14 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
             }
         }
 
-        // Wait if 4 chunks are already queued in the audio sink (1 playing + 3 ready ahead) so a sequence of short
-        // sentences before a long sentence never starves while ONNX synthesises. Uses condvar wait so pause/speed/stop
-        // wakes in <1 ms instead of sleeping.
+        let lang = tts::book_language(&book);
+        let prosody = tts::prosody_for(&lang);
+
+        // Wait if `queue_depth` chunks are already queued in the audio sink so a sequence of short sentences before a
+        // long sentence never starves while ONNX synthesises. Uses condvar wait so pause/speed/stop wakes in <1 ms
+        // instead of sleeping.
         if let Some(ref out) = audio_out
-            && out.queued_len() >= 4
+            && out.queued_len() >= prosody.queue_depth
         {
             let st = shared.state.lock().unwrap();
             if !st.quit && st.engine.state() == PlaybackState::Playing && shared.generation.load(Ordering::SeqCst) == epoch {
@@ -719,6 +860,7 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
             if let Some(ref out) = audio_out {
                 let send_hl = Arc::clone(&send);
                 let (start, end) = (tail.start, tail.end);
+                let dur_ms = if tail.sample_rate > 0 { (tail.samples.len() as u64 * 1000) / tail.sample_rate as u64 } else { 0 };
                 out.push(
                     start,
                     end,
@@ -726,14 +868,13 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
                     tail.sample_rate,
                     tail.speed,
                     Box::new(move |delay_ms| {
-                        send_hl(WorkerEvent::Utterance { start, end, paused: false, delay_ms, epoch });
+                        send_hl(WorkerEvent::Utterance { start, end, paused: false, delay_ms, dur_ms, epoch });
                     }),
                 );
             }
             continue;
         }
 
-        let lang = tts::book_language(&book);
         let need_open = backend.as_ref().is_none_or(|(l, _)| l != &lang);
         if need_open {
             backend = None;
@@ -755,6 +896,11 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
         }
 
         let Some((_, ref mut active_backend)) = backend else { continue };
+        if lang.starts_with("ru") {
+            active_backend.set_voice(&desired_voice_ru);
+        } else if lang.starts_with("en") {
+            active_backend.set_voice(&desired_voice_en);
+        }
 
         // Take current work under lock, then synthesise completely unlocked so the UI never freezes.
         let work = {
@@ -808,8 +954,8 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
             (next_info, speed)
         };
 
-        let pause_ms = trailing_pause_ms(&chunk.utterance, next_info, speed);
-        let trimmed = trim_and_pad(&chunk.audio.samples, chunk.audio.sample_rate, pause_ms);
+        let pause_ms = trailing_pause_ms(&chunk.utterance, next_info, speed, prosody);
+        let trimmed = trim_and_pad(&chunk.audio.samples, chunk.audio.sample_rate, pause_ms, prosody);
         if trimmed.is_empty() || chunk.audio.sample_rate == 0 {
             continue;
         }
@@ -831,6 +977,12 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
         if let Some(ref out) = audio_out {
             let send_hl = Arc::clone(&send);
             let (start, end) = (chunk.utterance.start, chunk.utterance.end);
+            let dur_ms = if chunk.audio.sample_rate > 0 {
+                let pad_samples = (chunk.audio.sample_rate as usize * pause_ms as usize) / 1000;
+                (trimmed.len().saturating_sub(pad_samples) as u64 * 1000) / chunk.audio.sample_rate as u64
+            } else {
+                0
+            };
             out.push(
                 start,
                 end,
@@ -838,7 +990,7 @@ fn worker_loop(shared: Arc<Shared>, send: Arc<dyn Fn(WorkerEvent) + Send + Sync>
                 chunk.audio.sample_rate,
                 speed,
                 Box::new(move |delay_ms| {
-                    send_hl(WorkerEvent::Utterance { start, end, paused: false, delay_ms, epoch });
+                    send_hl(WorkerEvent::Utterance { start, end, paused: false, delay_ms, dur_ms, epoch });
                 }),
             );
         }
@@ -912,8 +1064,22 @@ struct PaSampleSpec {
     channels: u8,
 }
 
+#[repr(C)]
+struct PaBufferAttr {
+    maxlength: u32,
+    tlength: u32,
+    prebuf: u32,
+    minreq: u32,
+    fragsize: u32,
+}
+
 const PA_STREAM_PLAYBACK: c_int = 1;
-const PA_SAMPLE_FLOAT32LE: c_int = 5;
+const PA_SAMPLE_S16LE: c_int = 3;
+/// Native stereo output rate matching WSLg's `RDPSink` (`s16le 2ch 44100Hz`) and widely supported by PipeWire/PulseAudio.
+const PULSE_OUT_RATE: u32 = 44_100;
+/// Prebuffer target (ms) before PulseAudio starts emitting sound; shared between `PaBufferAttr::prebuf`, pacing, and
+/// highlight delay so they stay in sync.
+const PULSE_PREBUF_MS: u64 = 250;
 
 type PaSimpleNewFn = unsafe extern "C" fn(
     server: *const c_char,
@@ -990,7 +1156,15 @@ impl PulseSimpleOut {
         let api = load_pulse_api().ok_or_else(|| "libpulse-simple.so.0 unavailable".to_owned())?;
         let app_name = CString::new("Forzac").unwrap();
         let stream_name = CString::new("Read aloud").unwrap();
-        let ss = PaSampleSpec { format: PA_SAMPLE_FLOAT32LE, rate: sample_rate, channels: 1 };
+        let ss = PaSampleSpec { format: PA_SAMPLE_S16LE, rate: PULSE_OUT_RATE, channels: 2 };
+        let bytes_per_sec = PULSE_OUT_RATE.saturating_mul(4);
+        let attr = PaBufferAttr {
+            maxlength: u32::MAX,
+            tlength: bytes_per_sec.saturating_mul(2),
+            prebuf: (bytes_per_sec as u64 * PULSE_PREBUF_MS / 1000) as u32,
+            minreq: bytes_per_sec / 20,
+            fragsize: u32::MAX,
+        };
         let mut err: c_int = 0;
         let raw = unsafe {
             (api.pa_simple_new)(
@@ -1001,7 +1175,7 @@ impl PulseSimpleOut {
                 stream_name.as_ptr(),
                 &ss,
                 std::ptr::null(),
-                std::ptr::null(),
+                (&attr as *const PaBufferAttr).cast(),
                 &mut err,
             )
         };
@@ -1018,91 +1192,121 @@ impl PulseSimpleOut {
         let c = Arc::clone(&cancelled);
         let shared_ref = Arc::clone(shared);
 
-        let thread = thread::Builder::new()
-            .name("forzac-pulse".into())
-            .spawn(move || {
-                let handle = handle;
-                let mut err: c_int = 0;
-                let mut aborted = false;
-                while let Ok((start, end, samples, item_speed, on_start)) = rx.recv() {
-                    if c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
-                        let mode = shared_ref.abort_mode.load(Ordering::SeqCst);
-                        if mode == ABORT_PAUSE || mode == ABORT_SPEED {
-                            let mut pq = shared_ref.paused_queue.lock().unwrap();
-                            if mode == ABORT_SPEED {
-                                pq.clear();
-                            }
-                            pq.push_back(PausedTail { start, end, samples, sample_rate, speed: item_speed });
-                            if mode == ABORT_PAUSE {
-                                while let Ok((s, e, buf, sp, _)) = rx.try_recv() {
-                                    q.fetch_sub(1, Ordering::SeqCst);
-                                    pq.push_back(PausedTail { start: s, end: e, samples: buf, sample_rate, speed: sp });
-                                }
+        let writer_job = Box::new(move || {
+            let handle = handle;
+            let mut err: c_int = 0;
+            let mut aborted = false;
+            let mut stream_start: Option<Instant> = None;
+            let mut total_out_frames: u64 = 0;
+            while let Ok((start, end, samples, item_speed, on_start)) = rx.recv() {
+                if c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
+                    let mode = shared_ref.abort_mode.load(Ordering::SeqCst);
+                    if mode == ABORT_PAUSE || mode == ABORT_SPEED {
+                        let mut pq = shared_ref.paused_queue.lock().unwrap();
+                        if mode == ABORT_SPEED {
+                            pq.clear();
+                        }
+                        pq.push_back(PausedTail { start, end, samples, sample_rate, speed: item_speed });
+                        if mode == ABORT_PAUSE {
+                            while let Ok((s, e, buf, sp, _)) = rx.try_recv() {
+                                q.fetch_sub(1, Ordering::SeqCst);
+                                pq.push_back(PausedTail { start: s, end: e, samples: buf, sample_rate, speed: sp });
                             }
                         }
-                        q.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    q.fetch_sub(1, Ordering::SeqCst);
+                    aborted = true;
+                    break;
+                }
+                let delay_ms = match stream_start {
+                    None => 0,
+                    Some(t0) => {
+                        let written_ms = (total_out_frames * 1000) / PULSE_OUT_RATE as u64;
+                        let elapsed_ms = t0.elapsed().as_millis() as u64;
+                        // Account for `PULSE_PREBUF_MS` before the sink starts emitting sound from `t0`.
+                        written_ms.saturating_sub(elapsed_ms).saturating_add(PULSE_PREBUF_MS).min(4000)
+                    }
+                };
+                on_start(delay_ms);
+
+                let pcm = resample_to_s16_stereo(&samples, sample_rate, PULSE_OUT_RATE);
+                let mut written_out_frames = 0usize;
+                for chunk in pcm.chunks(4096) {
+                    if let Some(t0) = stream_start {
+                        // Keep at most ~250 ms ahead of real playback so `pa_simple_write` never blocks and
+                        // Pause/Stop/Jump wakes on the condvar and flushes in <10 ms.
+                        let written_ms = (total_out_frames * 1000) / PULSE_OUT_RATE as u64;
+                        while !c.load(Ordering::SeqCst) && shared_ref.generation.load(Ordering::SeqCst) == epoch {
+                            let elapsed_ms = t0.elapsed().as_millis() as u64;
+                            if written_ms <= elapsed_ms + PULSE_PREBUF_MS {
+                                break;
+                            }
+                            let wait_ms = (written_ms - elapsed_ms - 250).min(20);
+                            let st = shared_ref.state.lock().unwrap();
+                            if c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
+                                break;
+                            }
+                            let _ = shared_ref.wake.wait_timeout(st, Duration::from_millis(wait_ms)).unwrap();
+                        }
+                    }
+                    if c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
                         aborted = true;
                         break;
                     }
-                    let latency_us = unsafe { (api.pa_simple_get_latency)(handle.0, &mut err) };
-                    let delay_ms = if latency_us == u64::MAX { 0 } else { (latency_us / 1000).min(1500) };
-                    on_start(delay_ms);
-
-                    let mut written = 0usize;
-                    for chunk in samples.chunks(1024) {
-                        if c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
-                            aborted = true;
-                            break;
-                        }
-                        let rc = unsafe { (api.pa_simple_write)(handle.0, chunk.as_ptr().cast(), std::mem::size_of_val(chunk), &mut err) };
-                        if rc < 0 {
-                            aborted = true;
-                            break;
-                        }
-                        written += chunk.len();
+                    if stream_start.is_none() {
+                        stream_start = Some(Instant::now());
                     }
-                    q.fetch_sub(1, Ordering::SeqCst);
-                    if aborted {
-                        let mode = shared_ref.abort_mode.load(Ordering::SeqCst);
-                        if mode == ABORT_PAUSE || mode == ABORT_SPEED {
-                            let lat_us = unsafe { (api.pa_simple_get_latency)(handle.0, &mut err) };
-                            let lat_samples = if lat_us == u64::MAX {
-                                0
-                            } else {
-                                ((lat_us.min(2_000_000) as usize) * (sample_rate as usize)) / 1_000_000
-                            };
-                            let rewind_ms = if mode == ABORT_SPEED { 80 } else { 150 };
-                            let rewind = (sample_rate as usize * rewind_ms) / 1000;
-                            let resume_at = written.saturating_sub(lat_samples).saturating_sub(rewind).min(samples.len());
-                            let mut pq = shared_ref.paused_queue.lock().unwrap();
-                            if mode == ABORT_SPEED {
-                                pq.clear();
-                            }
-                            if resume_at < samples.len() {
-                                let mut tail = samples[resume_at..].to_vec();
-                                apply_fade_in(&mut tail, sample_rate, 10);
-                                pq.push_back(PausedTail { start, end, samples: tail, sample_rate, speed: item_speed });
-                            }
-                            if mode == ABORT_PAUSE {
-                                while let Ok((s, e, buf, sp, _)) = rx.try_recv() {
-                                    q.fetch_sub(1, Ordering::SeqCst);
-                                    pq.push_back(PausedTail { start: s, end: e, samples: buf, sample_rate, speed: sp });
-                                }
-                            }
-                        }
+                    let rc = unsafe { (api.pa_simple_write)(handle.0, chunk.as_ptr().cast(), std::mem::size_of_val(chunk), &mut err) };
+                    if rc < 0 {
+                        aborted = true;
                         break;
                     }
+                    let frames = chunk.len() / 2;
+                    written_out_frames += frames;
+                    total_out_frames += frames as u64;
                 }
-                unsafe {
-                    if aborted || c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
-                        (api.pa_simple_flush)(handle.0, &mut err);
-                    } else {
-                        (api.pa_simple_drain)(handle.0, &mut err);
+                q.fetch_sub(1, Ordering::SeqCst);
+                if aborted {
+                    let mode = shared_ref.abort_mode.load(Ordering::SeqCst);
+                    if mode == ABORT_PAUSE || mode == ABORT_SPEED {
+                        let written = ((written_out_frames as u64 * sample_rate as u64) / PULSE_OUT_RATE as u64) as usize;
+                        let lat_us = unsafe { (api.pa_simple_get_latency)(handle.0, &mut err) };
+                        let lat_samples =
+                            if lat_us == u64::MAX { 0 } else { ((lat_us.min(2_000_000) as usize) * (sample_rate as usize)) / 1_000_000 };
+                        let rewind_ms = if mode == ABORT_SPEED { 80 } else { 150 };
+                        let rewind = (sample_rate as usize * rewind_ms) / 1000;
+                        let resume_at = written.saturating_sub(lat_samples).saturating_sub(rewind).min(samples.len());
+                        let mut pq = shared_ref.paused_queue.lock().unwrap();
+                        if mode == ABORT_SPEED {
+                            pq.clear();
+                        }
+                        if resume_at < samples.len() {
+                            let mut tail = samples[resume_at..].to_vec();
+                            apply_fade_in(&mut tail, sample_rate, 10);
+                            pq.push_back(PausedTail { start, end, samples: tail, sample_rate, speed: item_speed });
+                        }
+                        if mode == ABORT_PAUSE {
+                            while let Ok((s, e, buf, sp, _)) = rx.try_recv() {
+                                q.fetch_sub(1, Ordering::SeqCst);
+                                pq.push_back(PausedTail { start: s, end: e, samples: buf, sample_rate, speed: sp });
+                            }
+                        }
                     }
-                    (api.pa_simple_free)(handle.0);
+                    break;
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+            unsafe {
+                if aborted || c.load(Ordering::SeqCst) || shared_ref.generation.load(Ordering::SeqCst) != epoch {
+                    (api.pa_simple_flush)(handle.0, &mut err);
+                } else {
+                    (api.pa_simple_drain)(handle.0, &mut err);
+                }
+                (api.pa_simple_free)(handle.0);
+            }
+        });
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        shared.normal_spawner.lock().unwrap().send((writer_job, reply_tx)).map_err(|e| e.to_string())?;
+        let thread = reply_rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
 
         Ok(Self { sample_rate, tx: Some(tx), queued, cancelled, thread: Some(thread) })
     }
@@ -1118,6 +1322,43 @@ impl Drop for PulseSimpleOut {
     }
 }
 
+/// High-quality Catmull-Rom cubic resampling from mono `f32` at `in_rate` to interleaved stereo `i16` at `out_rate`.
+fn resample_to_s16_stereo(samples: &[f32], in_rate: u32, out_rate: u32) -> Vec<i16> {
+    if samples.is_empty() || in_rate == 0 || out_rate == 0 {
+        return Vec::new();
+    }
+    let len = samples.len();
+    if in_rate == out_rate {
+        let mut out = Vec::with_capacity(len * 2);
+        for &s in samples {
+            let v = (s.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+            out.push(v);
+            out.push(v);
+        }
+        return out;
+    }
+    let out_frames = ((len as u64 * out_rate as u64) / in_rate as u64).max(1) as usize;
+    let step = in_rate as f64 / out_rate as f64;
+    let last = len - 1;
+    let mut out = Vec::with_capacity(out_frames * 2);
+    for i in 0..out_frames {
+        let pos = i as f64 * step;
+        let idx = (pos as usize).min(last);
+        let t = (pos - idx as f64) as f32;
+        let p0 = samples[idx.saturating_sub(1)];
+        let p1 = samples[idx];
+        let p2 = samples[(idx + 1).min(last)];
+        let p3 = samples[(idx + 2).min(last)];
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let y = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+        let v = (y.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+        out.push(v);
+        out.push(v);
+    }
+    out
+}
+
 fn apply_fade_in(samples: &mut [f32], sample_rate: u32, fade_ms: usize) {
     let fade = ((sample_rate as usize * fade_ms) / 1000).min(samples.len());
     for (i, s) in samples.iter_mut().take(fade).enumerate() {
@@ -1131,20 +1372,20 @@ fn is_dialogue_line(text: &str) -> bool {
 }
 
 /// Deterministic inter-utterance pause in milliseconds, scaled gently by playback speed.
-fn trailing_pause_ms(cur: &Utterance, next_info: Option<(Locator, bool)>, speed: f32) -> u32 {
+fn trailing_pause_ms(cur: &Utterance, next_info: Option<(Locator, bool)>, speed: f32, prosody: &tts::ProsodyProfile) -> u32 {
     let base_ms: f32 = match next_info {
-        None => 120.0,
-        Some((next, _)) if next.chapter != cur.end.chapter => 1500.0,
+        None => prosody.eof_pause_ms,
+        Some((next, _)) if next.chapter != cur.end.chapter => prosody.chapter_pause_ms,
         Some((next, next_is_dialogue)) if next.block != cur.end.block => {
             if next_is_dialogue {
-                580.0
+                prosody.dialogue_pause_ms
             } else {
-                880.0
+                prosody.paragraph_pause_ms
             }
         }
         Some(_) => {
             let trimmed = cur.text.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']']);
-            if trimmed.ends_with(['.', '!', '?', '…']) { 430.0 } else { 190.0 }
+            if trimmed.ends_with(['.', '!', '?', '…']) { prosody.sentence_pause_ms } else { prosody.clause_pause_ms }
         }
     };
     (base_ms / speed.max(0.5).sqrt()).round() as u32
@@ -1152,26 +1393,28 @@ fn trailing_pause_ms(cur: &Utterance, next_info: Option<(Locator, bool)>, speed:
 
 /// Trims variable model silence using 10 ms windowed RMS energy (ignoring stray breaths/clicks), applies smooth edge
 /// fades, and appends a deterministic silence pad so sentence and paragraph pauses stay consistent.
-fn trim_and_pad(samples: &[f32], sample_rate: u32, pause_ms: u32) -> Vec<f32> {
+fn trim_and_pad(samples: &[f32], sample_rate: u32, pause_ms: u32, prosody: &tts::ProsodyProfile) -> Vec<f32> {
     if samples.is_empty() || sample_rate == 0 {
         return Vec::new();
     }
     let win = (sample_rate as usize / 100).max(1); // 10 ms window
-    let rms_sq_threshold = 0.012f32 * 0.012f32;
+    let rms_sq_threshold = prosody.rms_threshold * prosody.rms_threshold;
     let is_speech = |w: &[f32]| w.iter().map(|&s| s * s).sum::<f32>() / (w.len() as f32) > rms_sq_threshold;
     let first_win = samples.chunks(win).position(is_speech).unwrap_or(0);
     let last_win = samples.chunks(win).rposition(is_speech).unwrap_or(0);
 
-    let lead = (sample_rate as usize * 15) / 1000;
-    let tail = (sample_rate as usize * 20) / 1000;
+    let lead = (sample_rate as usize * prosody.lead_ms) / 1000;
+    let tail = (sample_rate as usize * prosody.tail_ms) / 1000;
     let first = (first_win * win).saturating_sub(lead);
     let last = ((last_win + 1) * win + tail).min(samples.len());
     let trimmed = &samples[first..last.max(first)];
 
-    let fade_in = ((sample_rate as usize * 8) / 1000).min(trimmed.len() / 2);
-    let fade_out = ((sample_rate as usize * 10) / 1000).min(trimmed.len() / 2);
+    let fade_in = ((sample_rate as usize * prosody.fade_in_ms) / 1000).min(trimmed.len() / 2);
+    let fade_out = ((sample_rate as usize * prosody.fade_out_ms) / 1000).min(trimmed.len() / 2);
     let pad = (sample_rate as usize * pause_ms as usize) / 1000;
 
+    // Leave ~1.4 dB headroom so PulseAudio/PipeWire 24 kHz -> 48 kHz resampling never clips inter-sample peaks.
+    const HEADROOM: f32 = 0.85;
     let mut out = Vec::with_capacity(trimmed.len() + pad);
     for (i, &s) in trimmed.iter().enumerate() {
         let gain = if fade_in > 0 && i < fade_in {
@@ -1181,7 +1424,7 @@ fn trim_and_pad(samples: &[f32], sample_rate: u32, pause_ms: u32) -> Vec<f32> {
         } else {
             1.0
         };
-        out.push((s * gain).clamp(-1.0, 1.0));
+        out.push((s * gain * HEADROOM).clamp(-0.98, 0.98));
     }
     out.resize(out.len() + pad, 0.0);
     out

@@ -9,8 +9,28 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::VoiceOption;
 #[cfg(feature = "tts-onnx")]
 use super::{AudioBuffer, TtsBackend, TtsError};
+
+/// Curated English speaker presets shown in the UI voice picker (`af_heart` is the default).
+pub const CURATED_EN_VOICES: &[(&str, &str)] = &[
+    ("af_heart", "Heart"),
+    ("am_michael", "Michael"),
+    ("am_santa", "Santa"),
+    ("bf_alice", "Alice"),
+    ("bf_isabella", "Isabella"),
+    ("bm_daniel", "Daniel"),
+];
+
+/// Lists curated English voices whose `.bin` embedding file exists in `pack_dir` without loading ONNX.
+pub fn curated_voices(pack_dir: &Path) -> Vec<VoiceOption> {
+    CURATED_EN_VOICES
+        .iter()
+        .filter(|(id, _)| pack_dir.join(format!("{id}.bin")).is_file() || (*id == "af_heart" && pack_dir.join("voices.bin").is_file()))
+        .map(|(id, label)| VoiceOption { id: (*id).to_owned(), label: (*label).to_owned() })
+        .collect()
+}
 
 /// Kokoro-82M output sample rate.
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -112,6 +132,15 @@ impl EnglishLexicon {
                 } else {
                     out.push_str(&fallback_english_ipa(&lower));
                 }
+            } else if matches!(chars[i], '(' | ')') {
+                let next_is_punct = chars[i + 1..]
+                    .iter()
+                    .find(|c| !c.is_whitespace())
+                    .is_some_and(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '—' | '–' | ')'));
+                if !out.is_empty() && !out.trim_end().ends_with([',', ';', ':', '—', '.', '!', '?']) && !next_is_punct {
+                    out.push(',');
+                }
+                i += 1;
             } else {
                 out.push(chars[i]);
                 i += 1;
@@ -484,13 +513,16 @@ pub fn style_vector(voices_bytes: &[u8], token_len: usize) -> Vec<f32> {
 pub struct KokoroBackend {
     session: ort::session::Session,
     lexicon: EnglishLexicon,
-    voices: Vec<u8>,
+    voice_tables: HashMap<String, Vec<u8>>,
+    curated: Vec<VoiceOption>,
+    active_voice: String,
     input_name: String,
 }
 
 #[cfg(feature = "tts-onnx")]
 impl KokoroBackend {
-    /// Opens a `Kokoro-82M` INT8 voice pack (`model.int8.onnx`, `voices.bin`, `lexicon_en.bin`).
+    /// Opens a `Kokoro-82M` INT8 voice pack (`model.int8.onnx`, `voices.bin`, `lexicon_en.bin`, plus optional curated
+    /// `<voice_id>.bin` files).
     pub fn open(pack_dir: &Path, ort_lib: Option<&Path>, threads: usize) -> Result<Self, TtsError> {
         let model_path = pack_dir.join("model.int8.onnx");
         let voices_path = pack_dir.join("voices.bin");
@@ -498,7 +530,23 @@ impl KokoroBackend {
         if !model_path.is_file() || !voices_path.is_file() {
             return Err(TtsError::MissingVoice(format!("missing Kokoro pack files in {}", pack_dir.display())));
         }
-        let voices = fs::read(&voices_path).map_err(|e| TtsError::MissingVoice(e.to_string()))?;
+        let mut voice_tables = HashMap::new();
+        for &(id, _) in CURATED_EN_VOICES {
+            let candidate = pack_dir.join(format!("{id}.bin"));
+            if candidate.is_file() {
+                if let Ok(bytes) = fs::read(&candidate) {
+                    voice_tables.insert(id.to_owned(), bytes);
+                }
+            } else if id == "af_heart" {
+                let bytes = fs::read(&voices_path).map_err(|e| TtsError::MissingVoice(e.to_string()))?;
+                voice_tables.insert(id.to_owned(), bytes);
+            }
+        }
+        if !voice_tables.contains_key("af_heart") {
+            let bytes = fs::read(&voices_path).map_err(|e| TtsError::MissingVoice(e.to_string()))?;
+            voice_tables.insert("af_heart".to_owned(), bytes);
+        }
+        let curated = curated_voices(pack_dir);
         let lexicon = if lex_path.is_file() {
             EnglishLexicon::load(&lex_path).map_err(|e| TtsError::MissingVoice(e.to_string()))?
         } else {
@@ -519,7 +567,7 @@ impl KokoroBackend {
             .map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let input_name =
             if session.inputs().iter().any(|i| i.name() == "input_ids") { "input_ids".to_owned() } else { "tokens".to_owned() };
-        Ok(Self { session, lexicon, voices, input_name })
+        Ok(Self { session, lexicon, voice_tables, curated, active_voice: "af_heart".to_owned(), input_name })
     }
 }
 
@@ -531,7 +579,8 @@ impl TtsBackend for KokoroBackend {
         if ids.len() <= 2 {
             return Ok(AudioBuffer { samples: Vec::new(), sample_rate: SAMPLE_RATE });
         }
-        let style = style_vector(&self.voices, ids.len().saturating_sub(2));
+        let table = self.voice_tables.get(&self.active_voice).or_else(|| self.voice_tables.get("af_heart")).map_or(&[][..], Vec::as_slice);
+        let style = style_vector(table, ids.len().saturating_sub(2));
         let ids_tensor = ort::value::Tensor::from_array(([1usize, ids.len()], ids)).map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let style_tensor = ort::value::Tensor::from_array(([1usize, STYLE_DIM], style)).map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let speed_tensor = ort::value::Tensor::from_array(([1usize], vec![speed])).map_err(|e| TtsError::Synthesis(e.to_string()))?;
@@ -546,5 +595,18 @@ impl TtsBackend for KokoroBackend {
             .map_err(|e| TtsError::Synthesis(e.to_string()))?;
         let (_, slice) = outputs[0].try_extract_tensor::<f32>().map_err(|e| TtsError::Synthesis(e.to_string()))?;
         Ok(AudioBuffer { samples: slice.to_vec(), sample_rate: SAMPLE_RATE })
+    }
+
+    fn set_voice(&mut self, voice_id: &str) -> bool {
+        if self.voice_tables.contains_key(voice_id) {
+            self.active_voice = voice_id.to_owned();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn voices(&self) -> Vec<VoiceOption> {
+        self.curated.clone()
     }
 }

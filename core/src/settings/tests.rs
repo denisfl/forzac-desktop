@@ -91,9 +91,9 @@ fn a_wide_window_shows_a_spread() {
     assert!(!s.page_style(1440.0, 900.0).spread);
     let s = Settings::default();
     assert!(!s.spread(900.0, 1440.0), "taller than wide");
-    assert!(!Settings { turning: Turning::Scroll, ..s }.spread(1920.0, 1080.0), "Scroll is one column");
+    assert!(!Settings { turning: Turning::Scroll, ..s.clone() }.spread(1920.0, 1080.0), "Scroll is one column");
     for turning in [Turning::Cover, Turning::Curl] {
-        assert!(Settings { turning, ..s }.spread(1920.0, 1080.0), "pages as in Slide");
+        assert!(Settings { turning, ..s.clone() }.spread(1920.0, 1080.0), "pages as in Slide");
     }
     assert_eq!(s.note_style(1440.0).width, 1440.0);
     assert_eq!(s.spread_inset(1440.0, 900.0), 0.0, "the least margins: nothing to move");
@@ -182,4 +182,32 @@ fn tts_speed_round_trips_and_clamps() {
 
     store.set_setting("tts-speed", "9.5").unwrap();
     assert_eq!(Settings::load(&store).tts_speed(), 1.0, "unknown speed falls back to default");
+}
+
+#[test]
+fn tts_voice_ru_round_trips_and_falls_back() {
+    let mut store = store();
+    let mut s = Settings::default();
+    assert_eq!(s.tts_voice_ru, DEFAULT_TTS_VOICE_RU);
+
+    s.tts_voice_ru = "ru_ekaterina".to_owned();
+    s.save(&mut store).unwrap();
+    assert_eq!(Settings::load(&store).tts_voice_ru, "ru_ekaterina");
+
+    store.set_setting("tts-voice-ru", "   ").unwrap();
+    assert_eq!(Settings::load(&store).tts_voice_ru, DEFAULT_TTS_VOICE_RU, "empty voice falls back to default");
+}
+
+#[test]
+fn tts_voice_en_round_trips_and_falls_back() {
+    let mut store = store();
+    let mut s = Settings::default();
+    assert_eq!(s.tts_voice_en, DEFAULT_TTS_VOICE_EN);
+
+    s.tts_voice_en = "bm_daniel".to_owned();
+    s.save(&mut store).unwrap();
+    assert_eq!(Settings::load(&store).tts_voice_en, "bm_daniel");
+
+    store.set_setting("tts-voice-en", "   ").unwrap();
+    assert_eq!(Settings::load(&store).tts_voice_en, DEFAULT_TTS_VOICE_EN, "empty voice falls back to default");
 }

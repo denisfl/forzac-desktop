@@ -289,3 +289,149 @@ fn wsola_scales_duration_and_preserves_pitch() {
     let slower = time_stretch_wsola(&pcm, sr, 0.8);
     assert_eq!(slower.len(), 15_000);
 }
+
+#[test]
+fn russian_numeral_inflection_and_parenthetical_pauses() {
+    let dict = stress_ru::StressDict::new();
+    let year_prep = dict.prepare("в 1914 году").replace('+', "");
+    assert_eq!(year_prep, "в тысяча девятьсот четырнадцатом году");
+
+    let year_g = dict.prepare("в 1812 г.").replace('+', "");
+    assert_eq!(year_g, "в тысяча восемьсот двенадцатом году");
+
+    let year_gen = dict.prepare("с 1914 года").replace('+', "");
+    assert_eq!(year_gen, "с тысяча девятьсот четырнадцатого года");
+
+    let date = dict.prepare("25 марта").replace('+', "");
+    assert_eq!(date, "двадцать пятого марта");
+
+    let ord = dict.prepare("в 20-х годах").replace('+', "");
+    assert_eq!(ord, "в двадцатых годах");
+
+    let genitive = dict.prepare("из 10 человек").replace('+', "");
+    assert_eq!(genitive, "из десяти человек");
+
+    // Parentheses map to comma token IDs in Silero so parenthetical text gets a natural clause pause.
+    let tok = silero::SileroTokenizer::from_symbols(silero::DEFAULT_SYMBOLS);
+    let comma_id = tok.encode(",")[1];
+    let with_parens = tok.encode("дом (большой) стоял");
+    assert_eq!(with_parens.iter().filter(|&&id| id == comma_id).count(), 2);
+
+    // Contextual Russian homographs (even when the raw dictionary holds the secondary form).
+    let with_wrong = stress_ru::StressDict::parse("год+а\nбер+ет\nгород+а\nдом+а\n+уже\nтемн+ел\n");
+    let out = with_wrong.prepare("длилось четыре года. берет на себя. в 1914 года. из города. уже темнел лес. стало уже.");
+    assert!(out.contains("г+ода"), "expected г+ода in: {out}");
+    assert!(out.contains("бер+ёт"), "expected бер+ёт in: {out}");
+    assert!(out.contains("г+орода"), "expected г+орода in: {out}");
+    assert!(out.contains("уж+е темн+ел л+ес"), "expected уж+е темн+ел л+ес in: {out}");
+    assert!(out.contains("ст+ало +уже"), "expected ст+ало +уже in: {out}");
+}
+
+#[test]
+fn silero_manifest_parses_curated_voices_and_base_speed() {
+    let dir = std::env::temp_dir().join("forzac-silero-manifest-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = r#"{
+  "sample_rate": 24000,
+  "base_speed": 1.12,
+  "sos_id": 2,
+  "eos_id": 1,
+  "default_speaker": "ru_miyau",
+  "symbols": { "а": 13, " ": 84, ".": 8 },
+  "speakers": {
+    "ru_miyau": 33,
+    "ru_zinaida": 57,
+    "ru_nurgul": 35
+  }
+}"#;
+    std::fs::write(dir.join("manifest.json"), json).unwrap();
+    let m = silero::load_manifest(&dir);
+    assert_eq!(m.speaker_id, 33);
+    assert!((m.base_speed - 1.12).abs() < 1e-4);
+    assert_eq!(m.speakers.len(), 3);
+    let curated = m.curated_voices();
+    assert_eq!(curated.len(), 2);
+    assert_eq!(curated[0].id, "ru_zinaida");
+    assert_eq!(curated[1].id, "ru_miyau");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn russian_book_paragraph_numerals_latin_and_homographs() {
+    let dict = stress_ru::StressDict::parse("двухт+ысячного\nдвадцат+и\nгод+а\nсамог+о\nкл+ейма\nг+отов\nвечер+а\nт+ого\n");
+    let out = dict.prepare(
+        "Как-то в начале 2000 года на конференции The Moth. оказался не готов. лет с 20 и до самого того вечера. с ощущением клейма. для меня еще не все потеряно?",
+    );
+    assert!(out.contains("К+ак-то"), "expected К+ак-то in: {out}");
+    assert!(out.contains("двухт+ысячного г+ода"), "expected двухт+ысячного г+ода in: {out}");
+    assert!(out.contains("двадцат+и"), "expected двадцат+и in: {out}");
+    assert!(out.contains("з+е") && out.contains("м+от"), "expected transliterated The Moth in: {out}");
+    assert!(!out.contains('h') && !out.contains('H'), "unexpected raw Latin 'h' in: {out}");
+    assert!(out.contains("не гот+ов"), "expected не гот+ов in: {out}");
+    assert!(out.contains("с+амого"), "expected с+амого in: {out}");
+    assert!(out.contains("т+ого в+ечера"), "expected т+ого в+ечера in: {out}");
+    assert!(out.contains("клейм+а"), "expected клейм+а in: {out}");
+    assert!(out.contains("ещ+ё") && out.contains("вс+ё"), "expected ещ+ё and вс+ё in: {out}");
+
+    let out2 = dict.prepare("Через него мы осознаем важную истину: с двумя (тремя, 20, 3000) слушателями.");
+    assert!(out2.contains("осозна+ём"), "expected осозна+ём in: {out2}");
+    let plain2 = out2.replace('+', "");
+    assert!(plain2.contains("двадцатью"), "expected двадцатью in: {plain2}");
+    assert!(plain2.contains("тремя тысячами"), "expected тремя тысячами in: {plain2}");
+
+    let out3 = dict.prepare("те, кто придет следом, станет своего рода предупреждением: я теперь живу в лесу.");
+    assert!(out3.contains("прид+ёт"), "expected прид+ёт in: {out3}");
+    assert!(out3.contains("р+ода"), "expected р+ода in: {out3}");
+    assert!(out3.contains("в лес+у"), "expected в лес+у in: {out3}");
+}
+
+#[test]
+fn prosody_profiles_are_independent_per_language() {
+    let en = prosody_for("en");
+    assert_eq!(en.max_clause_chars, 130);
+    assert_eq!(en.queue_depth, 4);
+    assert_eq!(en.sentence_pause_ms, 430.0);
+    assert_eq!(en.clause_pause_ms, 190.0);
+    assert_eq!(en.dialogue_pause_ms, 580.0);
+    assert_eq!(en.paragraph_pause_ms, 880.0);
+    assert_eq!(en.chapter_pause_ms, 1500.0);
+    assert_eq!(en.eof_pause_ms, 120.0);
+    assert!((en.rms_threshold - 0.012).abs() < 1e-6);
+    assert_eq!(en.tail_ms, 20);
+    assert_eq!(en.fade_out_ms, 10);
+
+    let ru = prosody_for("ru");
+    assert_eq!(ru.max_clause_chars, 420);
+    assert_eq!(ru.sentence_pause_ms, 430.0);
+    assert_eq!(ru.paragraph_pause_ms, 880.0);
+    assert!((ru.rms_threshold - 0.008).abs() < 1e-6);
+    assert_eq!(ru.tail_ms, 35);
+    assert_eq!(ru.fade_out_ms, 15);
+
+    let long_sentence = "When he finally returned to the quiet house beside the river after so many long years abroad, \
+        he paused by the wooden gate and listened carefully to the wind moving through the tall autumn trees.";
+    let en_book = Book {
+        language: Some("en".to_owned()),
+        chapters: vec![Chapter { title: None, blocks: vec![Block::Paragraph { text: plain(long_sentence), kind: Kind::Body }] }],
+        ..Book::default()
+    };
+    let ru_book = Book { language: Some("ru".to_owned()), ..en_book.clone() };
+    assert_eq!(chapter_utterances(&en_book, 0).len(), 2);
+    assert_eq!(chapter_utterances(&ru_book, 0).len(), 1);
+}
+
+#[test]
+fn kokoro_curated_voices_lists_installed_bins() {
+    let dir = std::env::temp_dir().join("forzac-kokoro-voices-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("voices.bin"), [0u8; 4]).unwrap();
+    std::fs::write(dir.join("am_michael.bin"), [0u8; 4]).unwrap();
+    std::fs::write(dir.join("bm_daniel.bin"), [0u8; 4]).unwrap();
+
+    let found = kokoro::curated_voices(&dir);
+    let ids: Vec<&str> = found.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, vec!["af_heart", "am_michael", "bm_daniel"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

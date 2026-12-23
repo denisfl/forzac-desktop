@@ -753,6 +753,7 @@ const RUSSIAN: &[(&str, &str)] = &[
     ("Previous sentence", "Предыдущее предложение"),
     ("Next sentence", "Следующее предложение"),
     ("Playback speed", "Скорость чтения"),
+    ("Voice", "Голос"),
     ("Table", "Таблица"),
     ("Code", "Код"),
     ("Formula", "Формула"),

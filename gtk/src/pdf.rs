@@ -466,7 +466,7 @@ mod imp {
     #[derive(Default)]
     pub struct PdfView {
         pub s: RefCell<State>,
-        pub settings: Cell<Option<forzac_core::settings::Settings>>,
+        pub settings: RefCell<Option<forzac_core::settings::Settings>>,
         /// The page the reader is on, for the engine's thread: pages left far behind are not rendered.
         pub near: Arc<AtomicUsize>,
         pub on_moved: RefCell<Option<Box<dyn Fn()>>>,
@@ -608,7 +608,7 @@ impl PdfView {
             s.page = page.min(info.sizes.len() - 1);
             s.zoom = 1.0;
         }
-        view.imp().settings.set(Some(settings));
+        *view.imp().settings.borrow_mut() = Some(settings);
         view.set_hexpand(true);
         view.set_vexpand(true);
         view.set_focusable(true);
@@ -623,7 +623,7 @@ impl PdfView {
 
     /// The window holds two pages, by the rule for books; a PDF slides whichever mode books are read in.
     fn spread(&self) -> bool {
-        let mut s = self.imp().settings.get().unwrap_or_default();
+        let mut s = self.imp().settings.borrow().clone().unwrap_or_default();
         s.turning = forzac_core::settings::Turning::Slide;
         s.spread(self.width() as f32, self.height() as f32)
     }
@@ -1424,7 +1424,7 @@ struct Window {
     doc: u32,
     count: usize,
     /// A book of picture pages follows the reader's theme: its settings, where they are saved, whether to save.
-    settings: Cell<forzac_core::settings::Settings>,
+    settings: RefCell<forzac_core::settings::Settings>,
     store: SharedStore,
     saves: bool,
 }
@@ -1432,10 +1432,10 @@ struct Window {
 impl Window {
     /// `t` and `T` in a book of picture pages: the next or previous theme, saved as a book's.
     fn step_theme(&self, delta: i32) {
-        let mut settings = self.settings.get();
+        let mut settings = self.settings.borrow().clone();
         let dark = crate::appearance::dark();
         settings.step(forzac_core::settings::Setting::Theme, delta, dark);
-        self.settings.set(settings);
+        *self.settings.borrow_mut() = settings.clone();
         if self.saves
             && let Err(e) = settings.save(&mut self.store.borrow_mut())
         {
@@ -1859,7 +1859,7 @@ pub fn open_window(
     }
     crate::fonts::add_interface_fonts();
     let book = Arc::new(book);
-    let view = PdfView::new(&info, (!is_pdf).then(|| book.clone()), if is_pdf { 0 } else { theme }, at.block, settings);
+    let view = PdfView::new(&info, (!is_pdf).then(|| book.clone()), if is_pdf { 0 } else { theme }, at.block, settings.clone());
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&view));
     let help = crate::help::Help::new(false);
@@ -1892,7 +1892,7 @@ pub fn open_window(
         search: RefCell::default(),
         search_ticket: Cell::new(0),
         pending_menu: RefCell::default(),
-        settings: Cell::new(settings),
+        settings: RefCell::new(settings),
         store: store.clone(),
         saves: !stateless,
     });
@@ -1901,7 +1901,7 @@ pub fn open_window(
         let w = Rc::downgrade(&win);
         let watch = Cell::new(crate::appearance::watch(move |dark| {
             if let Some(w) = w.upgrade() {
-                w.show_theme(w.settings.get().theme_index(dark));
+                w.show_theme(w.settings.borrow().theme_index(dark));
             }
         }));
         window.connect_destroy(move |_| drop(watch.take()));

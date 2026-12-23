@@ -18,6 +18,10 @@ pub const DEFAULT_SIZE: usize = 2;
 /// Playback speed presets for text-to-speech (`tts`): steps, not a slider.
 pub const TTS_SPEEDS: [f32; 5] = [0.8, 1.0, 1.25, 1.5, 2.0];
 pub const DEFAULT_TTS_SPEED: usize = 1;
+/// Default Russian voice speaker ID for `Silero v5_cis_base`.
+pub const DEFAULT_TTS_VOICE_RU: &str = "ru_zinaida";
+/// Default English voice speaker ID for `Kokoro-82M INT8`.
+pub const DEFAULT_TTS_VOICE_EN: &str = "af_heart";
 /// A phone's text sizes, Android's (sp there, points on an iPhone): a phone is read closer to the eyes.
 pub const PHONE_TEXT_SIZES: [f32; 7] = [15.0, 16.0, 17.0, 18.0, 20.0, 22.0, 24.0];
 pub const PHONE_DEFAULT_SIZE: usize = 3;
@@ -180,7 +184,7 @@ pub enum Setting {
     Turning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// An index in `THEMES`; `None` follows the system's light or dark appearance.
     pub theme: Option<usize>,
@@ -194,6 +198,10 @@ pub struct Settings {
     pub turning: Turning,
     /// An index in `TTS_SPEEDS`.
     pub tts_speed: usize,
+    /// Selected Russian TTS speaker ID (e.g. `"ru_zinaida"`, `"ru_miyau"`).
+    pub tts_voice_ru: String,
+    /// Selected English TTS speaker ID (e.g. `"af_heart"`, `"am_michael"`).
+    pub tts_voice_en: String,
 }
 
 impl Default for Settings {
@@ -208,6 +216,8 @@ impl Default for Settings {
             margins: Margins::default(),
             turning: Turning::default(),
             tts_speed: DEFAULT_TTS_SPEED,
+            tts_voice_ru: DEFAULT_TTS_VOICE_RU.to_owned(),
+            tts_voice_en: DEFAULT_TTS_VOICE_EN.to_owned(),
         }
     }
 }
@@ -242,6 +252,16 @@ impl Settings {
             margins: find(&Margins::ALL, store.setting("margins"), Margins::key).unwrap_or(d.margins),
             turning: find(&Turning::ALL, store.setting("turning"), Turning::key).unwrap_or(d.turning),
             tts_speed: store.setting("tts-speed").and_then(|s| TTS_SPEEDS.iter().position(|v| v.to_string() == s)).unwrap_or(d.tts_speed),
+            tts_voice_ru: store
+                .setting("tts-voice-ru")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| d.tts_voice_ru.clone(), str::to_owned),
+            tts_voice_en: store
+                .setting("tts-voice-en")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| d.tts_voice_en.clone(), str::to_owned),
         }
     }
 
@@ -255,6 +275,8 @@ impl Settings {
             ("margins", self.margins.key().to_owned()),
             ("turning", self.turning.key().to_owned()),
             ("tts-speed", self.tts_speed().to_string()),
+            ("tts-voice-ru", self.tts_voice_ru.clone()),
+            ("tts-voice-en", self.tts_voice_en.clone()),
         ];
         if let Some(t) = self.theme {
             values.push(("theme", THEMES[t].to_owned()));

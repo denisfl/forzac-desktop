@@ -7,7 +7,7 @@
 
 ## 2. ONNX Backends & Voice Pack Tooling
 
-- [ ] 2.1 Spike & document one-time ONNX export for `Silero v5_cis_base` (MIT) and build/package the compact open-source Russian stress dictionary (`stress_ru.bin`) — `scripts/export-silero-cis.py` added; awaiting live export & listening test on Russian literary paragraphs
+- [x] 2.1 Spike & document one-time ONNX export for `Silero v5_cis_base` (MIT) and build/package the compact open-source Russian stress dictionary (`stress_ru.bin`) — `scripts/build-stress-ru.py` (`ruaccent/accentuator` MIT, 3.18M entries, 9.33 MB gzipped) and `scripts/export-silero-cis.py` (103.1 MB ONNX, parity `2.38e-07`, 29 RU voices) exported and published in `Gandalf-Rus/reader-voices` (`voices-ru-v1`); 29-voice audition completed, curated 7-voice preset locked in (default `ru_zinaida`)
 - [x] 2.2 Implement `core/src/tts/stress_ru.rs` and `core/src/tts/silero.rs` (`SileroBackend` over `ort`, behind `tts-onnx` feature) — check: `clippy --features tts-onnx` and unit tests (`russian_stress_dictionary_rules_and_numbers`, `silero_tokenizer_and_speed_resampling`)
 - [x] 2.3 Implement `core/src/tts/kokoro.rs` (`KokoroBackend` over `ort` for `Kokoro-82M` INT8 with permissive English G2P lexicon + rule fallback, no GPL `espeak-ng`) — check: `clippy --features tts-onnx` and unit tests (`kokoro_lexicon_ipa_tokens_and_style_vector`)
 - [x] 2.4 Pin `libonnxruntime.so` download/packaging helper (`scripts/onnxruntime.sh`, following `scripts/pdfium.sh` pattern) with dynamic loading (`init_ort`) so missing ORT disables TTS cleanly without breaking reading — check: `clippy --features tts-onnx` and `cargo test -p forzac-core`

@@ -31,6 +31,7 @@ pub struct Actions {
     pub tts_prev: Box<dyn Fn()>,
     pub tts_next: Box<dyn Fn()>,
     pub tts_speed: Box<dyn Fn()>,
+    pub tts_voice: Box<dyn Fn(String)>,
     pub tts_stop: Box<dyn Fn()>,
     pub tts_cancel_download: Box<dyn Fn()>,
     pub contents: Box<dyn Fn()>,
@@ -45,6 +46,9 @@ pub struct Menu {
     book: gtk::Label,
     tts_row: gtk::Box,
     tts_toggle: gtk::Button,
+    tts_voice: gtk::Button,
+    tts_voice_rev: gtk::Revealer,
+    tts_voice_list: gtk::Box,
     tts_speed: gtk::Button,
     tts_dl_row: gtk::Box,
     tts_dl_label: gtk::Label,
@@ -57,7 +61,7 @@ pub struct Menu {
     open: Rc<Cell<bool>>,
     /// Hides the bars after they faded out; `None` once it fired.
     hide: Rc<RefCell<Option<glib::SourceId>>>,
-    actions: RefCell<Option<Actions>>,
+    actions: Rc<RefCell<Option<Actions>>>,
     view: glib::WeakRef<PageView>,
 }
 
@@ -123,6 +127,39 @@ impl Menu {
         let tts_next = icon_button(icons::SKIP_FORWARD, tr("Next sentence"));
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
+        let tts_voice_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        tts_voice_list.add_css_class("tts-voice-list");
+        tts_voice_list.set_margin_bottom(4);
+        let tts_voice_rev = gtk::Revealer::new();
+        tts_voice_rev.add_css_class("forzac-panel");
+        tts_voice_rev.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+        tts_voice_rev.set_transition_duration(150);
+        tts_voice_rev.set_reveal_child(false);
+        tts_voice_rev.set_halign(gtk::Align::End);
+        tts_voice_rev.set_valign(gtk::Align::End);
+        tts_voice_rev.set_child(Some(&tts_voice_list));
+        let tts_voice = gtk::Button::new();
+        tts_voice.add_css_class("bar-pill");
+        tts_voice.set_tooltip_text(Some(tr("Voice")));
+        tts_voice.set_focusable(false);
+        tts_voice.set_valign(gtk::Align::Center);
+        tts_voice.set_visible(false);
+        {
+            let rev = tts_voice_rev.clone();
+            let bottom_ref = bottom.downgrade();
+            let view_ref = view.downgrade();
+            tts_voice.connect_clicked(move |_| {
+                let opening = !rev.reveals_child();
+                if opening {
+                    let bar_h = bottom_ref.upgrade().map_or(160, |b| b.height().max(140));
+                    let win_w = view_ref.upgrade().map_or(CONTENT_WIDTH, |v| v.width());
+                    let side = SIDE.max((win_w - CONTENT_WIDTH) / 2);
+                    rev.set_margin_bottom(bar_h + 8);
+                    rev.set_margin_end(side + 104);
+                }
+                rev.set_reveal_child(opening);
+            });
+        }
         let tts_speed = gtk::Button::with_label("1.0×");
         tts_speed.add_css_class("bar-pill");
         tts_speed.set_tooltip_text(Some(tr("Playback speed")));
@@ -133,6 +170,7 @@ impl Menu {
         tts_row.append(&tts_toggle);
         tts_row.append(&tts_next);
         tts_row.append(&spacer);
+        tts_row.append(&tts_voice);
         tts_row.append(&tts_speed);
         tts_row.append(&tts_stop);
 
@@ -180,6 +218,7 @@ impl Menu {
             bar.set_visible(false);
             overlay.add_overlay(bar);
         }
+        overlay.add_overlay(&tts_voice_rev);
         let menu = Rc::new(Menu {
             top,
             bottom,
@@ -188,6 +227,9 @@ impl Menu {
             book,
             tts_row,
             tts_toggle: tts_toggle.clone(),
+            tts_voice,
+            tts_voice_rev,
+            tts_voice_list,
             tts_speed: tts_speed.clone(),
             tts_dl_row,
             tts_dl_label,
@@ -198,7 +240,7 @@ impl Menu {
             scrub: Cell::new(None),
             open: Rc::new(Cell::new(false)),
             hide: Rc::default(),
-            actions: RefCell::new(None),
+            actions: Rc::new(RefCell::new(None)),
             view: view.downgrade(),
         });
         let act = |f: fn(&Actions)| {
@@ -281,6 +323,41 @@ impl Menu {
         }
         const LABELS: [&str; 5] = ["0.8×", "1.0×", "1.25×", "1.5×", "2.0×"];
         self.tts_speed.set_label(LABELS[ui.speed_index.min(LABELS.len() - 1)]);
+        while let Some(child) = self.tts_voice_list.first_child() {
+            self.tts_voice_list.remove(&child);
+        }
+        let show_voices = ui.voices.len() > 1;
+        self.tts_voice.set_visible(show_voices);
+        if !active || !show_voices {
+            self.tts_voice_rev.set_reveal_child(false);
+        }
+        if show_voices {
+            self.tts_voice.set_label(&ui.voice_label);
+            for opt in &ui.voices {
+                let selected = opt.id == ui.voice_id;
+                let text = if selected { format!("✓ {}", opt.label) } else { opt.label.clone() };
+                let btn = gtk::Button::with_label(&text);
+                btn.add_css_class("flat");
+                btn.set_width_request(156);
+                if selected {
+                    btn.add_css_class("selected");
+                }
+                btn.set_focusable(false);
+                if let Some(lbl) = btn.child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+                    lbl.set_xalign(0.0);
+                }
+                let id = opt.id.clone();
+                let rev = self.tts_voice_rev.clone();
+                let actions = Rc::clone(&self.actions);
+                btn.connect_clicked(move |_| {
+                    rev.set_reveal_child(false);
+                    if let Some(a) = actions.borrow().as_ref() {
+                        (a.tts_voice)(id.clone());
+                    }
+                });
+                self.tts_voice_list.append(&btn);
+            }
+        }
     }
 
     pub fn set_tts_download_label(&self, text: &str) {
@@ -327,6 +404,7 @@ impl Menu {
             return false;
         }
         self.scrub.set(None);
+        self.tts_voice_rev.set_reveal_child(false);
         for bar in [&self.top, &self.bottom] {
             bar.remove_css_class("open");
         }
