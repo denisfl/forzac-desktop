@@ -1163,6 +1163,7 @@ impl Typesetter {
             };
             if shift != 0.0 {
                 line.runs.iter_mut().flat_map(|r| r.positions.iter_mut()).for_each(|p| p[0] += shift);
+                line.glyphs.iter_mut().for_each(|g| g.1 += shift);
                 line.areas.iter_mut().for_each(|a| a.rect.x += shift);
                 line.strokes.iter_mut().for_each(|s| s.rect.x += shift);
                 line.paths.iter_mut().flat_map(|p| p.points.iter_mut()).for_each(|p| p[0] += shift);

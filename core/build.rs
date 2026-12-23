@@ -23,8 +23,11 @@ fn silero() {
         .flag(format!("{torch}/include"))
         .cargo_metadata(false)
         .compile("silero_nets");
+    // Inside the static library too, for the macOS shell: macos/build.sh adds only PyTorch.
+    println!("cargo::rustc-link-search=native={out}");
+    println!("cargo::rustc-link-lib=static=silero_nets");
     // PyTorch's operators register themselves in static constructors, so its library is loaded whole.
-    let mut args = vec![format!("{out}/libsilero_nets.a"), format!("-Wl,-force_load,{torch}/lib/libtorch_cpu.a"), format!("-L{torch}/lib")];
+    let mut args = vec![format!("-Wl,-force_load,{torch}/lib/libtorch_cpu.a"), format!("-L{torch}/lib")];
     args.extend(
         ["c10", "XNNPACK", "pytorch_qnnpack", "eigen_blas", "cpuinfo", "clog", "pthreadpool", "fmt", "c++"].map(|l| format!("-l{l}")),
     );

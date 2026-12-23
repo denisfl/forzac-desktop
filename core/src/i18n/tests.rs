@@ -108,12 +108,15 @@ fn the_help_has_every_key_in_its_sections() {
     let linux = help(Platform::Linux);
     let mac = help(Platform::Mac);
     let titles: Vec<&str> = linux.sections.iter().map(|s| s.title).collect();
-    assert_eq!(titles, ["Reading", "Moving", "Book", "Selection", "View", "Mouse", "Picture or table"]);
+    // Reading aloud only where the build has it.
+    assert_eq!(titles.contains(&"Read aloud"), cfg!(feature = "silero"));
+    let others: Vec<&str> = titles.into_iter().filter(|t| *t != "Read aloud").collect();
+    assert_eq!(others, ["Reading", "Moving", "Book", "Selection", "View", "Mouse", "Picture or table"]);
     let rows = |h: &Help| h.sections.iter().map(|s| s.rows.len()).sum::<usize>();
     // Share is the Mac's only.
     assert_eq!(rows(&mac), rows(&linux) + 1);
     assert!(mac.sections[3].rows.iter().any(|r| r.keys == "s" && r.meaning == "share"));
-    assert!(linux.sections[5].rows.iter().all(|r| r.keys.is_empty()));
+    assert!(linux.sections.iter().find(|s| s.title == "Mouse").unwrap().rows.iter().all(|r| r.keys.is_empty()));
     assert_eq!(linux.sections[0].rows[0].keys, "j l → ↓ Space PgDn");
     assert_eq!(mac.sections[2].rows[1].keys, "b ⌘D");
     assert_eq!(linux.support, "There could be an ad here. There isn’t, and there won’t be, so Forzac runs on your thanks 😀");

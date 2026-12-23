@@ -2,11 +2,21 @@
 # Builds the macOS shell: the core as a static library, then the Swift app against its C ABI (forzac.h),
 # as macos/build/Forzac and as macos/build/Forzac.app.
 #   macos/build.sh && macos/build/Forzac book.fb2.zip
+# FORZAC_VOICE=1: with reading aloud (PyTorch Lite, scripts/pytorch-macos.sh), off until the change read-aloud is complete.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The oldest macOS the app runs on (Info.plist LSMinimumSystemVersion), whatever SDK builds it.
 export MACOSX_DEPLOYMENT_TARGET=14.0
-cargo build --release -p forzac-core --manifest-path "$root/Cargo.toml" --target aarch64-apple-darwin
+features=() torch=()
+if [ "${FORZAC_VOICE:-}" = 1 ]; then
+  PYTORCH_LITE=$("$root/scripts/pytorch-macos.sh")
+  export PYTORCH_LITE
+  features=(--features silero)
+  # As core/build.rs links it: the operators register themselves, so the library is loaded whole.
+  torch=(-Xlinker -dead_strip -Xlinker -force_load -Xlinker "$PYTORCH_LITE/lib/libtorch_cpu.a" -L "$PYTORCH_LITE/lib"
+    -lc10 -lXNNPACK -lpytorch_qnnpack -leigen_blas -lcpuinfo -lclog -lpthreadpool -lfmt -lc++ -framework Accelerate)
+fi
+cargo build --release -p forzac-core --manifest-path "$root/Cargo.toml" --target aarch64-apple-darwin ${features[@]+"${features[@]}"}
 mkdir -p "$root/macos/build"
 # Sparkle installs updates (macos-auto-update): its release, fetched once and checked, gives the framework to link and
 # embed and bin/sign_update for scripts/appcast.sh.
@@ -28,7 +38,7 @@ swiftc -O -target arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET -import-objc-header
   -L "$root/target/aarch64-apple-darwin/release" -lforzac_core \
   -F "$root/macos/build/sparkle" -framework Sparkle \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks -Xlinker -rpath -Xlinker @executable_path \
-  -framework AppKit -framework CoreText -framework QuartzCore -framework PDFKit \
+  -framework AppKit -framework CoreText -framework QuartzCore -framework PDFKit ${torch[@]+"${torch[@]}"} \
   -o "$root/macos/build/Forzac"
 # The same binary as an app bundle, with the icon (scripts/icons.py).
 app="$root/macos/build/Forzac.app/Contents"

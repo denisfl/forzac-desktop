@@ -64,13 +64,14 @@
 
 ## 4. macOS shell
 
-- [ ] 4.1 The button, keys and help, as 3.1–3.2
+- [x] 4.1 The button, keys and help, as 3.1–3.2 (the button is in the reading bar's toolbar, after Search)
 - [ ] 4.2 Sound through `AVAudioEngine`/`AVAudioSourceNode`, taken from `Output::pull`; route change pauses — ✓ 30 minutes on the M1 without a gap;
-  AirPods out pauses
-- [ ] 4.3 The highlight, automatic turns with Core Animation, "Back to reading"
-- [ ] 4.4 The player as 3.5
-- [ ] 4.5 Now Playing and remote commands — ✓ Control Centre shows the book, the keyboard's play/pause key works
-- [ ] 4.6 Settings › Voices as 3.7
+  AirPods out pauses. Written, heard only for short runs; the 30 minutes and the AirPods are still to be checked
+- [x] 4.3 The highlight, automatic turns with Core Animation, "Back to reading". On the way: `Line::glyphs` were not
+  shifted with a centred or right-aligned line, so search and highlights in headings were marked left of the text too
+- [x] 4.4 The player as 3.5
+- [ ] 4.5 Now Playing and remote commands — ✓ Control Centre shows the book, the keyboard's play/pause key works. Written, not checked yet: neither Control Centre nor the key
+- [x] 4.6 Settings › Voices as 3.7, and the credit in About
 
 ## 5. Packaging and the voice's release
 
@@ -86,7 +87,7 @@
 ## 6. Words
 
 - [ ] 6.1 Strings in English and Russian (`i18n`): the button, the player's lines, the Voices section, the question on
-  delete, the errors
+  delete, the errors — done with the macOS player; the GTK shell adds its own if it needs others
 - [ ] 6.2 README (features, keys, the voices' folder, the new request), `docs/android-parity.md`
 - [ ] 6.3 The Android repository: `docs/platforms.md` (read aloud on macOS and Linux, free), the site's desktop page,
   `site/public/llms.txt` (voices' folder, uninstall removes it, troubleshooting a failed download), the privacy policy's

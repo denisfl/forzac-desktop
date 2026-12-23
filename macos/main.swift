@@ -49,6 +49,14 @@ final class Reader: NSObject, NSWindowDelegate {
     /// The toolbar over the page's top margin that comes with the pointer (`macos-reading-bar`).
     private var bar: ReadingBar!
     private var barMonitor: Any?
+    /// The voice that reads the book (`read-aloud`), −1 none; the book being read aloud and its player.
+    private var voice: Int32 = -1
+    private var aloud: ReadAloud?
+    private var aloudBar: ReadAloudBar?
+    /// The page follows the voice; not while the reader is elsewhere in the book ("Back to reading").
+    private var following = true
+    /// The sentence read last: reading starts there again when it is on the page. At first, where the book opened.
+    private var lastRead: ForzacLocator?
     var onClose: ((Reader) -> Void)?
     /// "Back to library" in the menu, after the window closed: the library shows.
     var onLibrary: (() -> Void)?
@@ -108,7 +116,12 @@ final class Reader: NSObject, NSWindowDelegate {
         help.frame = container.bounds
         container.addSubview(help)
         view.onCommand = { [weak self] in self?.run($0) }
-        bar = ReadingBar(window: window, page: view, in: container)
+        lastRead = at
+        if forzac_can_read_aloud(), let book = forzac_book(doc) {
+            voice = forzac_voice_of(book)
+            forzac_book_release(book)
+        }
+        bar = ReadingBar(window: window, page: view, in: container, aloud: voice >= 0)
         bar.canShow = { [weak self] in self.map { !$0.panelOpen && $0.viewer == nil } ?? false }
         bar.onCommand = { [weak self] in self?.run($0) }
         bar.onBack = { [weak self] in self?.backToLibrary() }
@@ -140,8 +153,8 @@ final class Reader: NSObject, NSWindowDelegate {
             guard let self else { return }
             self.logEvent(self.view.jumped ? 2 : 1)
             self.bar.updateBookmark()
-            self.saveTimer?.invalidate()
-            self.saveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in self?.savePosition() }
+            self.aloudMoved()
+            self.savePositionSoon()
         }
         view.onEndPage = { [weak self] in
             guard let self, let state = self.state else { return }
@@ -153,6 +166,7 @@ final class Reader: NSObject, NSWindowDelegate {
             self.window.appearance = NSAppearance(named: themes[self.view.theme].paper < 0x808080 ? .darkAqua : .aqua)
             self.window.backgroundColor = nsColor(themes[self.view.theme].paper)
             self.viewer?.recolour()
+            self.aloudBar?.recolour(self.view.palette)
         }
         window.appearance = NSAppearance(named: view.palette.paper < 0x808080 ? .darkAqua : .aqua)
         // The first frame is the theme's paper, never a white window (`library-sections`).
@@ -328,14 +342,101 @@ final class Reader: NSObject, NSWindowDelegate {
             closePanels()
             if menu == nil {
                 let m = ReaderMenu(view: view, in: container, below: help)
-                m.onOpen = { [weak self] in self?.bar.hold() }
-                m.onClose = { [weak self] in self?.bar.release() }
+                m.onOpen = { [weak self] in
+                    self?.bar.hold()
+                    self?.aloudBar?.raise(ReaderMenu.bottomHeight)
+                }
+                m.onClose = { [weak self] in
+                    self?.bar.release()
+                    self?.aloudBar?.raise(0)
+                }
                 m.onSettings = { [weak self] in self?.run(.settings) }
                 menu = m
             }
             menu?.open()
             window.makeFirstResponder(view)
+        case .aloud(let key):
+            aloudKey(key)
         }
+    }
+
+    // MARK: Reading aloud
+
+    private func aloudKey(_ key: AloudKey) {
+        guard let aloud else {
+            if key == .toggle, voice >= 0 { startAloud() }
+            return
+        }
+        switch key {
+        case .toggle: following ? aloud.toggle() : backToReading()
+        case .close: closeAloud()
+        case .previous: aloud.skip(false)
+        case .next: aloud.skip(true)
+        case .slower: aloud.changeRate(-1)
+        case .faster: aloud.changeRate(1)
+        }
+    }
+
+    /// From the first sentence that begins on the page, or the one read last when it is there.
+    private func startAloud() {
+        // The end page has no text: nothing is left to read.
+        guard let (from, to) = view.shownRange(), let book = forzac_book(view.doc) else { return }
+        let a = ReadAloud(book: book, voice: UInt32(voice), from: from, to: to, resume: lastRead, rate: state.map { forzac_state_aloud_rate($0) } ?? 1)
+        a.title = String(cString: forzac_title(view.doc))
+        a.authors = String(cString: forzac_authors(view.doc))
+        a.cover = NSImage(contentsOf: thumbnailURL(String(cString: forzac_book_id(view.doc))))
+        let player = ReadAloudBar(aloud: a, palette: view.palette, in: container, above: view)
+        player.onClose = { [weak self] in self?.closeAloud() }
+        player.onBack = { [weak self] in self?.backToReading() }
+        a.onClose = { [weak self] in self?.closeAloud() }
+        a.onSentence = { [weak self] in self?.sentenceRead() }
+        a.onChange = { [weak self] in self?.aloudChanged() }
+        (aloud, aloudBar, following) = (a, player, true)
+        if menu?.isOpen == true { player.raise(ReaderMenu.bottomHeight) }
+        a.start()
+    }
+
+    func closeAloud() {
+        guard let a = aloud else { return }
+        savePosition() // the sentence's, before the page's counts again
+        a.close()
+        aloudBar?.remove()
+        (aloud, aloudBar, following) = (nil, nil, true)
+        view.speaking = nil
+    }
+
+    /// The voice came to another sentence: its highlight, the page after it while the page follows; the reader back
+    /// where it is read is followed again.
+    private func sentenceRead() {
+        guard let a = aloud, let s = a.sentence else { return }
+        lastRead = s.start
+        a.chapter = String(cString: forzac_section(view.doc, s.start))
+        view.speaking = s
+        if following { view.follow(s, foot: aloudBar?.foot ?? 0) }
+        aloudMoved()
+        savePositionSoon()
+    }
+
+    /// The page moved, by the reader or after the voice.
+    private func aloudMoved() {
+        guard let s = aloud?.sentence, view.speaking != nil else { return }
+        // A column still moving to the sentence follows it.
+        following = view.sees(s) || (following && view.moving)
+        if following { view.hold(s.start) }
+        aloudBar?.showBack(!following)
+    }
+
+    private func backToReading() {
+        guard let s = aloud?.sentence else { return }
+        following = true
+        view.follow(s, foot: aloudBar?.foot ?? 0)
+        aloudMoved()
+    }
+
+    private func aloudChanged() {
+        guard let a = aloud else { return }
+        if let state, forzac_state_aloud_rate(state) != a.rate, !forzac_state_set_aloud_rate(state, a.rate) { fputs("cannot save the reading state\n", stderr) }
+        aloudBar?.update()
     }
 
     /// "Back to library": the window closes (saving the position) and the library shows.
@@ -380,9 +481,9 @@ final class Reader: NSObject, NSWindowDelegate {
 
     /// A key press as the keyboard would send it to what has the keys (`--keys`).
     func send(_ key: Character) {
-        let codes: [Character: UInt16] = ["\t": 0x30, "\r": 0x24, "\u{1b}": 0x35]
+        let codes: [Character: UInt16] = ["\t": 0x30, "\r": 0x24, "\u{1b}": 0x35, ",": 0x2B, "<": 0x2B, ".": 0x2F, ">": 0x2F]
         let text = String(key).lowercased()
-        let shift = key.isUppercase
+        let shift = key.isUppercase || key == "<" || key == ">"
         guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [], timestamp: 0, windowNumber: window.windowNumber,
                                        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: codes[key] ?? 0xFFFF)
         else { return }
@@ -437,17 +538,24 @@ final class Reader: NSObject, NSWindowDelegate {
         if saveTimer != nil { savePosition() }
     }
 
+    private func savePositionSoon() {
+        saveTimer?.invalidate()
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in self?.savePosition() }
+    }
+
+    /// The place read, or the sentence the voice reads.
     func savePosition() {
         saveTimer?.invalidate()
         saveTimer = nil
         guard let state else { return }
-        if !forzac_state_save_position(state, view.doc, view.locator, view.finished) { fputs("cannot save the reading state\n", stderr) }
+        let spoken = aloud?.sentence?.start
+        if !forzac_state_save_position(state, view.doc, spoken ?? view.locator, spoken == nil && view.finished) { fputs("cannot save the reading state\n", stderr) }
         _ = forzac_state_log(state, view.doc, false, false) // at most once a minute
     }
 
     func windowWillClose(_ notification: Notification) {
         saveFrame()
-        savePosition()
+        if aloud != nil { closeAloud() } else { savePosition() }
         leave()
         sleepAllowed()
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
@@ -488,6 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             let path = value(after: "--state") ?? support.appendingPathComponent("Forzac/state").path
             state = forzac_state_open(path)
+            VoiceRoom.folder = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("voices").path
             worker = forzac_state_open(path)
             // The reader's choice of language first (`settings`), before any window or menu asks for a string.
             forzac_choose_language(state, Locale.preferredLanguages.joined(separator: ","))
@@ -628,6 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         reader.onClose = { [weak self] r in
             self?.readers.removeAll { $0 === r }
+            if self?.readers.isEmpty == true { VoiceRoom.shared.unload() }
             if self?.nothingOpen == true, let state = self?.state { DispatchQueue.main.async { self?.showLibrary(state) } }
         }
         reader.onLibrary = { [weak self] in
@@ -713,6 +823,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                                            .foregroundColor: NSColor.labelColor, .paragraphStyle: centred])
         if let thanks = text.range(of: tr("your thanks")) {
             credits.addAttribute(.link, value: URL(string: "https://forzac.app/#support")!, range: NSRange(thanks, in: text))
+        }
+        if forzac_can_read_aloud() {
+            credits.append(NSAttributedString(string: "\n\n", attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]))
+            let voice = voiceCredit(0)
+            voice.addAttributes([.foregroundColor: NSColor.labelColor, .paragraphStyle: centred], range: NSRange(location: 0, length: voice.length))
+            credits.append(voice)
         }
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         NSApp.activate(ignoringOtherApps: true)
@@ -976,8 +1092,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         readers.forEach {
             $0.savePosition()
+            $0.closeAloud()
             $0.leave()
         }
+        // The voice's thread ends before what it uses goes with the process.
+        VoiceRoom.shared.unload()
+        forzac_speakers_finish()
         paged.forEach {
             $0.savePosition()
             $0.leave()

@@ -148,6 +148,8 @@ fn keys(table: &[(&'static str, &[HelpRow])], platform: Platform) -> Help {
         title: tr("Keys"),
         sections: table
             .iter()
+            // Not in a build without the voices' runtime.
+            .filter(|(title, _)| *title != ALOUD || cfg!(feature = "silero"))
             .map(|(title, rows)| Section {
                 title: tr(title),
                 rows: rows
@@ -186,6 +188,7 @@ fn text(help: &Help) -> String {
 }
 
 const MOUSE: &str = "Mouse";
+const ALOUD: &str = "Read aloud";
 const SUPPORT: &str = "There could be an ad here. There isn’t, and there won’t be, so Forzac runs on your thanks 😀";
 /// The words of `SUPPORT` that link to the site's support section (`SUPPORT_URL`).
 pub const SUPPORT_LINK: &str = "your thanks";
@@ -247,6 +250,15 @@ const HELP: &[(&str, &[HelpRow])] = &[
             ("f F11", "f ⌃⌘F", "full screen"),
             ("?", "?", "this help"),
             ("q Ctrl+W", "q ⌘W", "close"),
+        ],
+    ),
+    (
+        ALOUD,
+        &[
+            ("a", "a", "read aloud, pause, go on"),
+            (", .", ", .", "previous / next sentence"),
+            ("< >", "< >", "slower / faster"),
+            ("A Esc", "A Esc", "stop reading aloud"),
         ],
     ),
     (
@@ -633,6 +645,32 @@ const RUSSIAN: &[(&str, &str)] = &[
     ("Keyboard Shortcuts", "Клавиши"),
     ("Main Menu", "Главное меню"),
     ("Delete", "Удалить"),
+    ("Read aloud", "Читать вслух"),
+    ("read aloud, pause, go on", "читать вслух, пауза, продолжить"),
+    ("previous / next sentence", "предыдущее / следующее предложение"),
+    ("slower / faster", "медленнее / быстрее"),
+    ("stop reading aloud", "остановить чтение вслух"),
+    ("Speed", "Скорость"),
+    ("Previous sentence", "Предыдущее предложение"),
+    ("Next sentence", "Следующее предложение"),
+    ("Sleep timer", "Таймер сна"),
+    ("Stop reading aloud", "Остановить чтение вслух"),
+    ("Try again", "Ещё раз"),
+    ("Back to reading", "К\u{a0}читаемому"),
+    ("Downloading the voice · {done} of {total} MB", "Загружаем голос · {done} из\u{a0}{total}\u{a0}МБ"),
+    ("The voice didn’t download.", "Голос не загрузился."),
+    ("Preparing the voice…", "Готовим голос…"),
+    ("The voice didn’t load.", "Голос не открылся."),
+    ("Pause", "Пауза"),
+    ("Play", "Читать"),
+    ("chapter", "глава"),
+    ("Voices", "Голоса"),
+    ("Voices download when you first read a book aloud.", "Голос загрузится, когда вы впервые включите чтение вслух."),
+    ("{language} · {n} MB", "{language} · {n}\u{a0}МБ"),
+    ("Russian", "Русский"),
+    ("Xenia voice by Silero", "Голос «Ксения» от\u{a0}Silero"),
+    ("Delete the voice?", "Удалить голос?"),
+    ("It downloads again the next time you read a Russian book aloud.", "Он загрузится снова, когда вы будете слушать русскую книгу."),
     // Panels.
     ("Contents", "Содержание"),
     ("Bookmarks", "Закладки"),

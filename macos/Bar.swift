@@ -1,6 +1,6 @@
 // The reading bar of a book window (`macos-reading-bar`), as in Apple Books: the page fills the window under a
 // transparent title bar, and a toolbar — the window buttons and back to the library at the left, Contents, Text
-// settings, Search, Bookmark at the right — fades in when the pointer moves and out 2 s after it stops, the pointer
+// settings, Search, Read aloud (a book with a voice), Bookmark at the right — fades in when the pointer moves and out 2 s after it stops, the pointer
 // with it. The page's running head and ribbon stay in sight between them. A key or a click on the page hides it at
 // once; the reading menu holds it while it is open.
 
@@ -8,7 +8,7 @@ import AppKit
 
 private extension NSToolbarItem.Identifier {
     static let back = Self("back"), contents = Self("contents"), settings = Self("settings"), search = Self("search"),
-               bookmark = Self("bookmark")
+               bookmark = Self("bookmark"), aloud = Self("aloud")
 }
 
 /// The theme's paper under the bar's two groups of buttons, fading out towards the middle over 24 points: a long running
@@ -54,7 +54,11 @@ final class ReadingBar: NSResponder, NSToolbarDelegate {
     var onBack: (() -> Void)?
     var onCommand: ((Command) -> Void)?
 
-    init(window: NSWindow, page: PageView, in container: NSView) {
+    /// Whether the book can be read aloud.
+    private let aloud: Bool
+
+    init(window: NSWindow, page: PageView, in container: NSView, aloud: Bool) {
+        self.aloud = aloud
         self.window = window
         self.page = page
         super.init()
@@ -126,10 +130,10 @@ final class ReadingBar: NSResponder, NSToolbarDelegate {
         shown = true
         if let page { edges.colour(page.palette.paper) }
         edges.frame = CGRect(x: 0, y: edges.superview!.bounds.height - height, width: edges.superview!.bounds.width, height: height)
-        // The left group: the window buttons (none in full screen) and back; the right group: four buttons.
+        // The left group: the window buttons (none in full screen) and back; the right group: four buttons, or five.
         let zoom = window?.standardWindowButton(.zoomButton)
         let buttons = zoom.flatMap { $0.window === window && !$0.isHidden ? $0.convert($0.bounds, to: nil).maxX : nil } ?? 0
-        edges.reach = (buttons + 56, 4 * 32 + 44)
+        edges.reach = (buttons + 56, (aloud ? 5 : 4) * 32 + 44)
         updateBookmark()
         container?.isHidden = false
         NSAnimationContext.runAnimationGroup { ctx in
@@ -182,7 +186,7 @@ final class ReadingBar: NSResponder, NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.back, .flexibleSpace, .contents, .settings, .search, .bookmark]
+        [.back, .flexibleSpace, .contents, .settings, .search] + (aloud ? [.aloud] : []) + [.bookmark]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
@@ -194,6 +198,7 @@ final class ReadingBar: NSResponder, NSToolbarDelegate {
             .contents: ("list.bullet", tr("Contents"), "\(tr("Contents")) (o)"),
             .settings: ("textformat.size", tr("Text settings"), "\(tr("Text settings")) (s)"),
             .search: ("magnifyingglass", tr("Search"), "\(tr("Search")) (/)"),
+            .aloud: ("headphones", tr("Read aloud"), "\(tr("Read aloud")) (a)"),
             .bookmark: ("bookmark", tr("Bookmark"), "\(tr("Bookmark")) (b)"),
         ]
         guard let (name, label, tip) = buttons[id] else { return nil }
@@ -216,6 +221,7 @@ final class ReadingBar: NSResponder, NSToolbarDelegate {
         case .contents: onCommand?(.contents)
         case .settings: onCommand?(.settings)
         case .search: onCommand?(.search)
+        case .aloud: onCommand?(.aloud(.toggle))
         case .bookmark: page?.toggleBookmark()
         default: break
         }

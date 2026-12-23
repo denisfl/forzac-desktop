@@ -122,9 +122,10 @@ What could shrink the runtime:
   are checked against the SHA-256 built into the app, then moved into place in one rename.
 
 ### 5. Loading, warming up, memory
-As on Android (Android `pro` design, decision 8): the networks load when the reader opens the menu in a book whose voice
-is downloaded (so the first sound is only the first sentence's synthesis), stay loaded 3 minutes after the player
-closes, and are unloaded when the last book window closes. Memory while loaded: about 300 MB, acceptable on the 8 GB
+The networks load when the reader presses "Read aloud", stay loaded 3 minutes after the player closes, and are unloaded
+when the last book window closes. Not already when the menu opens, as on Android: on a computer the key `a` needs no
+menu, and loading takes 0.6 s (M2 Max) — not worth 300 MB for everyone who only opens the menu. The Pi 5 may decide
+otherwise (task 7.4). Memory while loaded: about 300 MB, acceptable on the 8 GB
 Pi 5 and on Macs; a 4 GB Pi is checked in task 7.4.
 
 ### 6. Keys and the player
@@ -137,7 +138,9 @@ Pi 5 and on Macs; a 4 GB Pi is checked in task 7.4.
 ### 7. Media controls
 - macOS: `MPNowPlayingInfoCenter` (title = the book, artist = the author, album = the chapter) and
   `MPRemoteCommandCenter` (play, pause, toggle, next/previous track = sentence). An `AVAudioEngine` configuration
-  change (the output device went away) pauses.
+  change (the output device went away) pauses. The engine runs only while the voice speaks: paused, it is stopped and
+  let go, and is made anew for the device there is on the next play. Measured on the M2 Max: 4.1 % of one core while
+  reading, 0.03 % paused, 0.02 % closed.
 - Linux: an MPRIS player `org.mpris.MediaPlayer2.forzac` over GIO's D-Bus, alive only while reading aloud; Hyprland
   and Omarchy bind media keys through `playerctl`, GNOME and KDE show it in their media widgets. The output device going
   away is a `cpal` stream error, which pauses.

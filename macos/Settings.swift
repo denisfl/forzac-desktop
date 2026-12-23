@@ -1,5 +1,6 @@
-// The settings window (`settings`): two panes in a toolbar as Mac settings have them — "General" with the theme and the
-// interface language, "Books" with the Books folder and how syncing works, its state, the other devices and "Sync Now".
+// The settings window (`settings`): panes in a toolbar as Mac settings have them — "General" with the theme and the
+// interface language, "Books" with the Books folder and how syncing works, its state, the other devices and "Sync Now";
+// with the voices' runtime a third, "Voices", with the downloaded ones.
 // A window of its own in the system's appearance, with AppKit's controls; it reopens on the last pane, titled by it;
 // Esc and ⌘W close it.
 
@@ -14,6 +15,16 @@ private let width: CGFloat = 420
 private extension NSToolbarItem.Identifier {
     static let general = Self("general")
     static let books = Self("books")
+    static let voices = Self("voices")
+}
+
+/// "Xenia voice by Silero", its author a link: the credit its licence asks for.
+func voiceCredit(_ voice: UInt32) -> NSMutableAttributedString {
+    let v = forzac_voice(voice)
+    let author = String(cString: v.author), text = tr("Xenia voice by Silero")
+    let credit = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+    if let name = text.range(of: author), let url = URL(string: String(cString: v.link)) { credit.addAttribute(.link, value: url, range: NSRange(name, in: text)) }
+    return credit
 }
 
 final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
@@ -115,21 +126,71 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     /// Shows a pane, titles the window by it and remembers it for the next opening.
     private func select(_ id: NSToolbarItem.Identifier) {
+        // As the voices are now: one may have come since.
+        if id == .voices { panes[id] = voicesPane() }
         guard let pane = panes[id] else { return }
         window.toolbar?.selectedItemIdentifier = id
-        window.title = id == .general ? tr("General") : tr("Books")
+        window.title = look(id).title
         window.contentView = pane
         window.setContentSize(pane.fittingSize)
         UserDefaults.standard.set(id.rawValue, forKey: Self.paneKey)
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.general, .books] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.general, .books] }
-    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.general, .books] }
+    private func look(_ id: NSToolbarItem.Identifier) -> (symbol: String, title: String) {
+        switch id {
+        case .books: return ("books.vertical", tr("Books"))
+        case .voices: return ("headphones", tr("Voices"))
+        default: return ("gearshape", tr("General"))
+        }
+    }
+
+    /// The downloaded voices, each with its size, its credit and "Delete"; nothing here starts a download.
+    private func voicesPane() -> NSStackView {
+        let there = (0..<forzac_voice_count()).filter { forzac_voice_downloaded($0, VoiceRoom.folder) }
+        guard !there.isEmpty else { return pane([note(tr("Voices download when you first read a book aloud."))]) }
+        return pane(there.map { voice in
+            // One voice so far: Russian.
+            let name = NSTextField(labelWithString: fill(tr("{language} · {n} MB"), ["language": tr("Russian"), "n": "\(forzac_voice(voice).size / 1_000_000)"]))
+            let credit = NSTextField(labelWithAttributedString: voiceCredit(voice))
+            // A link in a label is clicked only in a selectable one.
+            credit.isSelectable = true
+            credit.allowsEditingTextAttributes = true
+            let texts = NSStackView(views: [name, credit])
+            texts.orientation = .vertical
+            texts.alignment = .leading
+            texts.spacing = 2
+            let delete = NSButton(title: tr("Delete"), target: self, action: #selector(deleteVoice(_:)))
+            delete.tag = Int(voice)
+            delete.setContentHuggingPriority(.required, for: .horizontal)
+            let row = NSStackView(views: [texts, delete])
+            row.distribution = .fill
+            row.widthAnchor.constraint(equalToConstant: width).isActive = true
+            return row
+        })
+    }
+
+    @objc private func deleteVoice(_ sender: NSButton) {
+        let alert = NSAlert()
+        alert.messageText = tr("Delete the voice?")
+        alert.informativeText = tr("It downloads again the next time you read a Russian book aloud.")
+        alert.addButton(withTitle: tr("Delete")).hasDestructiveAction = true
+        alert.addButton(withTitle: tr("Cancel"))
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            let voice = UInt32(sender.tag)
+            VoiceRoom.shared.dismiss(voice: voice)
+            if !forzac_voice_delete(voice, VoiceRoom.folder) { fputs("cannot delete the voice\n", stderr) }
+            self?.select(.voices)
+        }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.general, .books] + (forzac_can_read_aloud() ? [.voices] : []) }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
-        let (symbol, title) = id == .general ? ("gearshape", tr("General")) : ("books.vertical", tr("Books"))
+        let (symbol, title) = look(id)
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         item.label = title
         item.target = self

@@ -13,6 +13,8 @@ final class BarButton: NSView {
     let child: NSView
     var action: (() -> Void)?
     private var tint: UInt32 = 0
+    /// Its background is its own: no tint under the pointer.
+    var keepsBackground = false
 
     init(_ child: NSView, tooltip: String) {
         self.child = child
@@ -31,7 +33,8 @@ final class BarButton: NSView {
     override func layout() {
         super.layout()
         let size = child.intrinsicContentSize
-        child.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        // A label draws outside its alignment rectangle.
+        child.frame = child.frame(forAlignmentRect: CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height))
     }
 
     override func updateTrackingAreas() {
@@ -40,11 +43,13 @@ final class BarButton: NSView {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
     }
 
-    override func mouseEntered(with e: NSEvent) { layer?.backgroundColor = color(tint, alpha: 0.06) }
-    override func mouseExited(with e: NSEvent) { layer?.backgroundColor = nil }
+    private func tint(_ on: Bool) { if !keepsBackground { layer?.backgroundColor = on ? color(tint, alpha: 0.06) : nil } }
+
+    override func mouseEntered(with e: NSEvent) { tint(true) }
+    override func mouseExited(with e: NSEvent) { tint(false) }
     override func mouseDown(with e: NSEvent) {}
     override func mouseUp(with e: NSEvent) {
-        layer?.backgroundColor = nil
+        tint(false)
         if bounds.contains(convert(e.locationInWindow, from: nil)) { action?() }
     }
 }
@@ -154,7 +159,7 @@ final class ReaderMenu {
     var onSettings: (() -> Void)?
 
     /// 16 above the slider (28), 12, the row (54, with the book's line), 18 below: the web reader's `.bar-bottom`.
-    private static let bottomHeight: CGFloat = 128
+    static let bottomHeight: CGFloat = 128
 
     init(view: PageView, in container: NSView, below sibling: NSView) {
         self.view = view

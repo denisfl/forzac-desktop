@@ -300,6 +300,24 @@ fn marks_cover_a_match_on_its_line() {
 }
 
 #[test]
+fn marks_lie_on_centred_and_right_aligned_text() {
+    let words = |text: &str| StyledText { text: text.into(), styles: vec![] };
+    let b =
+        book(vec![Block::Heading { level: 1, text: words("Заголовок") }, Block::Paragraph { text: words("Автор"), kind: Kind::Epigraph }]);
+    let style = PageStyle::for_window(600.0, 800.0, 20.0);
+    let mut t = typesetter(style);
+    let layout = paginate(&b, 0, &style, &mut t);
+    let page = layout.render(0, &style, &mut t);
+    for query in ["заголовок", "автор"] {
+        let hit = &crate::search::search(&b, query)[0];
+        let m = layout.marks(0, &style, hit.start, hit.end)[0];
+        let first =
+            page.runs.iter().flat_map(|r| &r.positions).filter(|p| p[1] > m.y && p[1] <= m.y + m.h).map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!((first - m.x).abs() < 1.0, "{query}: the text at {first}, its mark at {}", m.x);
+    }
+}
+
+#[test]
 fn code_is_monospace_and_keeps_its_indentation() {
     fonts::set_assets(std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets")));
     let mono = fonts::mono().expect("PT Mono in the assets");

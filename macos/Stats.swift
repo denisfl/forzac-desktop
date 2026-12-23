@@ -334,24 +334,10 @@ final class StatsView: NSView {
     }
 
     private func drawIcon(_ shapes: [Shape], in r: CGRect, ink: UInt32, ctx: CGContext) {
-        let k = r.width / 24
         ctx.saveGState()
         ctx.setStrokeColor(color(ink))
-        ctx.setLineWidth(1.75 * k)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        for s in shapes {
-            switch s {
-            case let .line(ax, ay, bx, by):
-                ctx.move(to: CGPoint(x: r.minX + ax * k, y: r.minY + ay * k))
-                ctx.addLine(to: CGPoint(x: r.minX + bx * k, y: r.minY + by * k))
-            case let .circle(cx, cy, rad):
-                ctx.addEllipse(in: CGRect(x: r.minX + (cx - rad) * k, y: r.minY + (cy - rad) * k, width: 2 * rad * k, height: 2 * rad * k))
-            case let .rect(rx, ry, rw, rh):
-                ctx.addRect(CGRect(x: r.minX + rx * k, y: r.minY + ry * k, width: rw * k, height: rh * k))
-            }
-        }
-        ctx.strokePath()
+        ctx.translateBy(x: r.minX, y: r.minY)
+        strokeIcon(shapes, size: r.width, in: ctx)
         ctx.restoreGState()
     }
 

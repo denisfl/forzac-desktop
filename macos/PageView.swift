@@ -14,6 +14,14 @@ enum Command {
     case image(String), table(ForzacLocator)
     /// The reading stats (`reading-stats`), from the end page's month.
     case stats
+    /// Reading aloud (`read-aloud`).
+    case aloud(AloudKey)
+}
+
+enum AloudKey {
+    /// Starts, pauses and goes on; first back to the sentence read when the page is elsewhere.
+    case toggle
+    case close, previous, next, slower, faster
 }
 
 /// The pill after a jump, as on Android: it goes when the reader turns this many pages (or screens) away.
@@ -58,6 +66,9 @@ final class PageView: NSView {
     private let current = CALayer()
     private let previous = CALayer()
     private let focusLayer = CALayer()
+    /// The sentence read aloud: its bars lie on the page layer and slide with it; under the tiles in "Scroll".
+    var speaking: LocRange? { didSet { drawSpeaking(); updatePill() } }
+    private let speakingLayer = CALayer()
     /// The focused `Tab` stop of the page (or of the screen in "Scroll").
     private var focus: Int?
     /// Where the current page's (or spread's) ribbon hangs: the offset of the page holding the bookmark.
@@ -174,6 +185,7 @@ final class PageView: NSView {
             r.shadowOffset = CGSize(width: 0, height: -1.5)
             page.addSublayer(r)
         }
+        current.insertSublayer(speakingLayer, below: ribbon)
         focusLayer.actions = ["sublayers": NSNull(), "contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
         layer!.addSublayer(focusLayer)
         layer!.addSublayer(slotLayer)
@@ -527,7 +539,8 @@ final class PageView: NSView {
             }
             if far { pill = nil }
         }
-        let visible = pill != nil && !back.isEmpty && !finished
+        // Not under the player, which has its own way back.
+        let visible = pill != nil && !back.isEmpty && !finished && speaking == nil
         let font = interfaceFont(14)
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.15)
@@ -830,7 +843,7 @@ final class PageView: NSView {
 
     /// The range of text shown: the page in "Slide" (none on the end page), the screen in "Scroll" — from the line at the
     /// top margin to the first line at or below the window's bottom, in a following chapter when the window reaches it.
-    private func shownRange() -> (ForzacLocator, ForzacLocator)? {
+    func shownRange() -> (ForzacLocator, ForzacLocator)? {
         if scrolling {
             return (lineAt(Float(offset + marginTop)), lineAt(Float(offset + bounds.height)))
         }
@@ -1065,7 +1078,50 @@ final class PageView: NSView {
         return out
     }
 
+    private func drawSpeaking() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        speakingLayer.frame = bounds
+        speakingLayer.sublayers = speaking.map(shownRects)?.map { m in
+            let r = CALayer()
+            r.backgroundColor = palette.speaking
+            r.cornerRadius = 3
+            r.frame = CGRect(x: m.minX - 2, y: bounds.height - m.maxY, width: m.width + 4, height: m.height)
+            return r
+        }
+        CATransaction.commit()
+    }
+
+    /// The column is moving to a place ("Scroll").
+    var moving: Bool { motion != nil }
+
+    /// Whether some of `r` is on the page (or the screen).
+    func sees(_ r: LocRange) -> Bool { shownRange().map { r.start < $0.1 && r.end > $0.0 } ?? false }
+
+    /// The reading position is `at`, on the page shown: where the voice reads.
+    func hold(_ at: ForzacLocator) { if at.chapter == chapter { locator = at } }
+
+    /// The voice came to `r`: the page turns to it as by a key, the column scrolls until it is in the window above the
+    /// lowest `foot` points; far away, it is gone to at once. Nothing to return to.
+    func follow(_ r: LocRange, foot: CGFloat) {
+        if scrolling {
+            guard let top = screenChapters().first(where: { $0.0 == r.start.chapter })?.1 else { return go(to: r.start, remember: false) }
+            let first = top + CGFloat(forzac_flow_y(doc, r.start)), last = top + CGFloat(forzac_flow_y(doc, r.end)) + lineHeight
+            if first >= 0 && last <= bounds.height - foot { return }
+            // To the top margin, from where a movement running ends.
+            let by = first - marginTop - ((motion?.to ?? offset) - offset)
+            if abs(by) > 2 * bounds.height { go(to: r.start, remember: false) } else if abs(by) >= 1 { scroll(by: by) }
+            return
+        }
+        if sees(r) { return }
+        let ahead = page + (spread ? 2 : 1)
+        let next = r.start.chapter == chapter ? ahead < pageCount && left(forzac_page_of(doc, r.start)) == ahead : r.start.chapter == chapter + 1 && ahead >= pageCount
+        if next && !atEnd { turn(1) }
+        if !sees(r) { go(to: r.start, remember: false) }
+    }
+
     private func drawFocus() {
+        drawSpeaking()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         focusLayer.sublayers = nil
@@ -1235,7 +1291,13 @@ final class PageView: NSView {
         case 0x03: window?.toggleFullScreen(nil)                                              // f
         case 0x2C where shift: onCommand?(.help)                                              // ?
         case 0x2C: onCommand?(.search)                                                        // /
-        case 0x35: if focus == nil { clearMatch() } else { unfocus() }; onCommand?(.closePanels) // Esc
+        case 0x35:                                                                            // Esc
+            let used = focus != nil || clearMatch() || panelOpen?() == true
+            unfocus()
+            onCommand?(used ? .closePanels : .aloud(.close))
+        case 0x00: onCommand?(.aloud(shift ? .close : .toggle))                                // a A
+        case 0x2B: onCommand?(.aloud(shift ? .slower : .previous))                             // , <
+        case 0x2F: onCommand?(.aloud(shift ? .faster : .next))                                 // . >
         case 0x2D: nextMatch(shift ? -1 : 1)                                                   // n N
         case 0x0B: if shift { onCommand?(.bookmarks) } else { toggleBookmark() }                // b B
         case 0x09: startSelection()                                                           // v
