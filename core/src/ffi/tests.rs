@@ -630,3 +630,24 @@ fn sentences_through_the_c_functions() {
         forzac_close(doc);
     }
 }
+
+#[test]
+fn scrolling_far_from_the_paginated_chapter_keeps_the_chapters_on_screen() {
+    let path = book_file().with_file_name("book.md");
+    let text: String = (1..=12).map(|i| format!("# Глава {i}\n\n{PARAGRAPH}\n\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let doc = unsafe { forzac_open(c(path.to_str().unwrap()).as_ptr(), std::ptr::null_mut()) };
+    assert!(!doc.is_null());
+    unsafe {
+        assert_eq!(forzac_chapter_count(doc), 12);
+        forzac_paginate(doc, 0, 600.0, 800.0, &forzac_settings_default());
+        for chapter in 0..12 {
+            forzac_flow_height(doc, chapter);
+        }
+        let kept = |chapter: usize| (*doc).layouts.iter().any(|l| l.chapter == chapter);
+        assert!([9, 10, 11].into_iter().all(kept), "the chapters around the screen");
+        assert!(kept(0), "the paginated chapter, which forzac_page draws without typesetting");
+        assert_eq!((*doc).layouts.len(), KEPT_LAYOUTS);
+        forzac_close(doc);
+    }
+}

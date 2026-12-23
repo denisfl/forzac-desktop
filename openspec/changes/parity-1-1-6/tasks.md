@@ -9,11 +9,13 @@
 - [x] 2.1 The three items of the book's menu; a window of the book open already goes to its start or shows the highlights
 - [x] 2.2 No pill and nothing remembered for a jump to the same or the neighbouring page, in books and PDFs
 - [x] 2.3 The ribbon in "Scroll": from a slot at the line, its slide, the click on it
-- [x] 2.4 macOS "Scroll": only the chapters down to the window's bottom are measured in a frame. Every frame typeset the book to its end: on the M1 at 120 Hz, a 30-chapter book, 25 screens, the median frame 30.8 ms before and 8.3 ms after
+- [x] 2.4 macOS "Scroll": only the chapters down to the window's bottom are measured in a frame. Every frame typeset the book to its end: on an M2 Max at 120 Hz, a 30-chapter book, 25 screens, the median frame 30.8 ms before and 8.3 ms after
+- [x] 2.5 macOS "Scroll": the core keeps the layouts around the chapter asked for, not around the one the column was opened at. From the fifth chapter on, the chapter on screen was typeset again in every frame (7–8 ms each) — check: `scrolling_far_from_the_paginated_chapter_keeps_the_chapters_on_screen`; the run of 2.4: 3–32 frames missed before, 0 of 506 after, three times
 
 ## 3. Check
 
 - [x] 3.1 `cargo fmt`, `clippy` and tests of the core; `clippy` and a build of the GTK shell on Fedora; `macos/build.sh`; `openspec validate parity-1-1-6 --strict`
 - [x] 3.2 On the Mac and, in a container, on Linux: each menu item in a throwaway home, the state file and the log after it; the pill after near and far jumps; the ribbon in windows 700 and 420 px wide, on a dark theme (Mac), a click on it (Mac; on Linux `click_ribbon` ran on a book marked at every paragraph, not seen by itself)
 - [x] 3.3 On the Mac: no CPU in 6 s with a ribbon on screen
-- [ ] 3.4 By hand: the slide in motion, a PDF's pill, and scrolling with ribbons on the Pi 5
+- [x] 3.4 On the Mac, a 20-page PDF: no pill after a jump to the neighbouring page, the pill after a far one and one turn later, gone after two turns
+- [ ] 3.5 By hand: the slide in motion, and scrolling with ribbons on the Pi 5

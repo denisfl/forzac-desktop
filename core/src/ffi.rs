@@ -190,7 +190,7 @@ pub struct ForzacTocEntry {
     pub position: f32,
 }
 
-/// How many chapter layouts a document keeps: the current chapter and its neighbours.
+/// How many chapter layouts a document keeps: the current chapter and those around the last one asked for.
 const KEPT_LAYOUTS: usize = 5;
 
 pub struct Document {
@@ -331,8 +331,12 @@ impl Document {
         if !self.layouts.iter().any(|l| l.chapter == chapter) {
             let layout = paginate(&self.book, chapter, &style, self.typesetter.as_mut()?);
             if self.layouts.len() >= KEPT_LAYOUTS {
-                let current = self.current;
-                if let Some(far) = (0..self.layouts.len()).max_by_key(|&i| self.layouts[i].chapter.abs_diff(current)) {
+                // Around the chapter asked for: in "Scroll" the current one stays where the column was opened. It is kept
+                // all the same, as `forzac_page` draws it without typesetting.
+                let far = (0..self.layouts.len())
+                    .filter(|&i| self.layouts[i].chapter != self.current)
+                    .max_by_key(|&i| self.layouts[i].chapter.abs_diff(chapter));
+                if let Some(far) = far {
                     self.layouts.swap_remove(far);
                 }
             }
