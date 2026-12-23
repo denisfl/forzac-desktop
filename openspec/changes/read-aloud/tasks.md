@@ -24,14 +24,13 @@
 - [x] 2.2 `russian_numbers`: numbers and Roman numerals in words, inflected — ✓ the Android app's `RussianNumbersTest`
   cases pass — 2026-12-23: `core/src/speech/russian_numbers.rs`, no regex dependency; 60,000 generated lines read the
   same as by the iOS app's port
-- [ ] 2.3 The Silero front end (text to ids, stress, homographs, phrases) ported from `SileroText.kt`,
+- [x] 2.3 The Silero front end (text to ids, stress, homographs, phrases) ported from `SileroText.kt`,
   `SileroStress.kt`, `Silero.kt` — ✓ ids and stresses equal the references for all 30 sentences
   — 2026-12-23: ported (`core/src/speech/silero.rs`, `silero/stress.rs`), the networks behind the `Networks` trait;
   `FORZAC_SILERO=folder cargo test -p forzac-core silero`. All 30 references hold for the prepared text, the homograph
   network's token ids, the final ids and types from the reference's stressed text; 59,142 sentences of real books give
-  the same as the iOS app's port with the same stand-in networks. Open: the references hold no network answers, so the
-  tests derive them from the reference text; `accentor` (all 30 sentences) and `homosolver` (15 homographs in 10
-  sentences) are to be run end to end once the runtime (1.1) is merged
+  the same as the iOS app's port with the same stand-in networks. With the real networks
+  (`examples/silero`, macOS): 30 of 30 sentences give Python's ids and types from their plain text, 2.5 ms a sentence
 - [ ] 2.4 The `Voice` trait and the Silero voice; the synthesis worker: one or two sentences ahead, cancel between
   sentences, speed as the model's tempo — ✓ tests with a fake voice: order, cancel, pause, sleep timer ("to the end of
   the chapter" included)

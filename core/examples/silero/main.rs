@@ -1,14 +1,18 @@
 //! Silero's networks on PyTorch Lite against Python's references (read-aloud, tasks 1.1 to 1.3): the 30 sentences'
 //! ids in, the sound compared with Python's; the stress and homograph networks on the same sentences; load time, RTF
 //! and memory. The folder holds `tts.ptl`, `accentor.ptl`, `homosolver.ptl`, the dictionaries and `reference/`, all made
-//! by the Android repository's `tools/silero/export.py`. Fails if a sentence is below 0.99.
+//! by the Android repository's `tools/silero/export.py`. Fails if a sentence is below 0.99. Then the core's front end with
+//! these networks: each sentence's plain text must give Python's ids and types (task 2.3).
 //!
 //!     PYTORCH_LITE=$(scripts/pytorch-macos.sh) cargo run --release -p forzac-core --features silero --example silero -- NETS [threads]
+//!     … -- NETS --say out.wav "Любой текст."     the sentence as sound, to listen to
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, c_char, c_int};
 use std::path::Path;
 use std::time::Instant;
+
+use forzac_core::speech::silero::{FrontEnd, Input, Networks};
 
 const RATE: f64 = 24000.0;
 const HOMO: [i64; 2] = [83828, 83829]; // [HOMO] and [/HOMO] in vocab.txt
@@ -23,7 +27,7 @@ unsafe extern "C" {
     fn silero_unload(nets: *mut Nets);
     fn silero_free(data: *mut f32);
     fn silero_synthesize(nets: *mut Nets, ids: *const i64, types: *const i64, n: i64, rate: f32, len: *mut usize) -> *mut f32;
-    fn silero_stress(nets: *mut Nets, words: *const *const c_char, n: usize, len: *mut usize) -> *mut f32;
+    fn silero_stress(nets: *mut Nets, words: *const *const c_char, n: usize, vowels: *mut usize, len: *mut usize) -> *mut f32;
     fn silero_homograph(nets: *mut Nets, ids: *const i64, n: i64, start: i64, end: i64, len: *mut usize) -> *mut f32;
     fn silero_threads(n: c_int) -> c_int;
     fn silero_footprint() -> u64;
@@ -40,6 +44,46 @@ fn floats(call: impl FnOnce(*mut usize) -> *mut f32) -> Vec<f32> {
         silero_free(data);
         out
     }
+}
+
+impl Nets {
+    fn synthesize(&mut self, input: &Input) -> Vec<f32> {
+        assert_eq!(input.ids.len(), input.type_ids.len());
+        let (ids, types, n) = (input.ids.as_ptr(), input.type_ids.as_ptr(), input.ids.len() as i64);
+        floats(|len| unsafe { silero_synthesize(self, ids, types, n, 1.0, len) })
+    }
+}
+
+impl Networks for Nets {
+    fn homographs(&mut self, ids: &[Vec<i64>], starts: &[i64], ends: &[i64]) -> Vec<f32> {
+        let marks = starts.iter().zip(ends);
+        let one = |(ids, (start, end)): (&Vec<i64>, (&i64, &i64))| {
+            // One sentence at a time, so without the padding.
+            let n = ids.iter().rposition(|id| *id != 0).map_or(0, |last| last + 1) as i64;
+            floats(|len| unsafe { silero_homograph(self, ids.as_ptr(), n, *start, *end, len) })[0]
+        };
+        ids.iter().zip(marks).map(one).collect()
+    }
+
+    fn stresses(&mut self, words: &[String]) -> Vec<(Vec<f32>, Vec<f32>)> {
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let words: Vec<CString> = words.iter().map(|w| CString::new(w.as_str()).unwrap()).collect();
+        let pointers: Vec<_> = words.iter().map(|w| w.as_ptr()).collect();
+        let mut vowels = 0;
+        let logits = floats(|len| unsafe { silero_stress(self, pointers.as_ptr(), pointers.len(), &mut vowels, len) });
+        logits.chunks(logits.len() / words.len()).map(|row| (row[..vowels].to_vec(), row[vowels..].to_vec())).collect()
+    }
+}
+
+/// `sound` as a 16-bit mono WAV.
+fn save(path: &str, sound: &[f32]) {
+    let (rate, size) = (RATE as u32, sound.len() as u32 * 2);
+    let mut out = [b"RIFF", &(36 + size).to_le_bytes()[..], b"WAVEfmt ", &16u32.to_le_bytes(), &[1, 0, 1, 0]].concat();
+    out.extend([&rate.to_le_bytes()[..], &(rate * 2).to_le_bytes(), &[2, 0, 16, 0], b"data", &size.to_le_bytes()].concat());
+    out.extend(sound.iter().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+    std::fs::write(path, out).expect("the sound is written");
 }
 
 /// The values of `key` in export.py's JSON (`indent=1`, so a key's depth is its indent), up to `end`.
@@ -81,7 +125,9 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let dir = args.next().expect("usage: silero <folder with the networks and reference/> [threads]");
     let dir = Path::new(&dir);
-    let threads = args.next().map_or(0, |n| n.parse().expect("a number of threads"));
+    let mut threads = args.next();
+    let say = threads.take_if(|a| a == "--say").map(|_| (args.next().expect("a WAV file"), args.next().expect("a text")));
+    let threads = threads.map_or(0, |n| n.parse().expect("a number of threads"));
     let megabytes = || unsafe { silero_footprint() } as f64 / 1e6;
     println!("{} threads, {:.0} MB before loading", unsafe { silero_threads(threads) }, megabytes());
 
@@ -91,6 +137,14 @@ fn main() {
     let nets = unsafe { silero_load(tts.as_ptr(), accentor.as_ptr(), homosolver.as_ptr()) };
     assert!(!nets.is_null(), "the networks did not load");
     println!("loaded in {:.0?}, {:.0} MB", t.elapsed(), megabytes());
+
+    let front = FrontEnd::load(dir).expect("the voice's dictionaries");
+    if let Some((file, text)) = say {
+        // SAFETY: `nets` was loaded above and nothing else uses it.
+        let nets = unsafe { &mut *nets };
+        let input = front.input(&text, nets).expect("something to read");
+        return save(&file, &nets.synthesize(&input));
+    }
 
     let text = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let json = text("reference/reference.json");
@@ -102,9 +156,9 @@ fn main() {
     for (i, r) in refs.iter().enumerate() {
         let ids = longs(values(r, 2, "ids", "]").next().unwrap());
         let types = longs(values(r, 2, "type_ids", "]").next().unwrap());
-        assert_eq!(ids.len(), types.len());
+        let input = Input { ids, type_ids: types };
         let t = Instant::now();
-        let audio = floats(|len| unsafe { silero_synthesize(nets, ids.as_ptr(), types.as_ptr(), ids.len() as i64, 1.0, len) });
+        let audio = unsafe { &mut *nets }.synthesize(&input);
         let took = t.elapsed().as_secs_f64();
         let reference = wav(&dir.join(format!("reference/{i:02}.wav")));
         let (length, corr) = (audio.len() as f64 / RATE, correlation(&audio, &reference));
@@ -131,15 +185,14 @@ fn main() {
         let before = string(r, "homo").split(letters).filter(|w| !w.is_empty());
         for (word, stressed) in before.zip(string(r, "stressed").split(letters).filter(|w| !w.is_empty())) {
             if vowels(word) > 1 && !word.contains('+') && !stressed.contains('ё') && !exceptions.contains(word) {
-                words.push(CString::new(word).unwrap());
+                words.push(word.to_string());
                 expected.push(vowels(stressed.split('+').next().unwrap()));
             }
         }
     }
-    let pointers: Vec<_> = words.iter().map(|w| w.as_ptr()).collect();
-    let logits = floats(|len| unsafe { silero_stress(nets, pointers.as_ptr(), pointers.len(), len) });
+    let logits = unsafe { &mut *nets }.stresses(&words);
     let argmax = |row: &[f32]| (0..row.len()).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap();
-    let right = logits.chunks(logits.len() / words.len()).zip(&expected).filter(|(row, e)| argmax(row) == **e).count();
+    let right = logits.iter().zip(&expected).filter(|((row, _), e)| argmax(row) == **e).count();
     println!("stress: {right} of {} words as in Python", words.len());
 
     // The homograph network on the inputs Python gave it: the reading it chooses is in Python's sentence.
@@ -160,9 +213,25 @@ fn main() {
         }
     }
     println!("homographs: {solved} of {inputs} as in Python; {:.0} MB with all three used", megabytes());
+
+    // The whole way from the text.
+    let (mut whole, mut took) = (0, 0.0);
+    for (i, r) in refs.iter().enumerate() {
+        let plain = string(r, "text");
+        let t = Instant::now();
+        let input = front.input(plain, unsafe { &mut *nets });
+        took += t.elapsed().as_secs_f64();
+        let list = |key| longs(values(r, 2, key, "]").next().unwrap());
+        let same = input == Some(Input { ids: list("ids"), type_ids: list("type_ids") });
+        whole += same as usize;
+        if !same {
+            println!("{i:02}  other ids than Python's: {plain}");
+        }
+    }
+    println!("text to ids: {whole} of {} sentences as in Python, {:.1} ms a sentence", refs.len(), took * 1e3 / refs.len() as f64);
     unsafe { silero_unload(nets) };
     println!("{:.0} MB after unloading", megabytes());
-    if failed + (words.len() - right) + (inputs - solved) > 0 {
+    if failed + (words.len() - right) + (inputs - solved) + (refs.len() - whole) > 0 {
         std::process::exit(1);
     }
 }

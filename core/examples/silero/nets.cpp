@@ -75,14 +75,17 @@ float *silero_synthesize(SileroNets *nets, const int64_t *ids, const int64_t *ty
   }
 }
 
-// The stress network on `n` words: the logits of each word's stressed vowel, `len / n` a word (those of «ё» are the
-// tuple's second tensor, not needed here).
-float *silero_stress(SileroNets *nets, const char *const *words, size_t n, size_t *len) {
+// The stress network on `n` words: for each word `len / n` logits, the first `*vowels` of the stressed vowel, the rest of
+// the "е" said as "ё".
+float *silero_stress(SileroNets *nets, const char *const *words, size_t n, size_t *vowels, size_t *len) {
   try {
     c10::InferenceMode guard;
     c10::List<std::string> list;
     for (size_t i = 0; i < n; i++) list.push_back(std::string(words[i]));
-    return floats(nets->accentor.forward({c10::IValue(list)}).toTuple()->elements()[0].toTensor(), len);
+    auto out = nets->accentor.forward({c10::IValue(list)}).toTuple();
+    at::Tensor stress = out->elements()[0].toTensor(), yo = out->elements()[1].toTensor();
+    *vowels = stress.size(1);
+    return floats(at::cat({stress, yo}, 1), len);
   } catch (const std::exception &e) {
     return static_cast<float *>(failed("stress", e));
   }
