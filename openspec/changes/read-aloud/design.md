@@ -67,6 +67,34 @@ Silero ships as TorchScript; the Android app runs it with the PyTorch Lite inter
 
 **Default:** option 1 if it builds and passes the references on all three targets within the budgets.
 
+**Measured on macOS arm64, 2026-12-23** (`scripts/pytorch-macos.sh`, `core/examples/silero`; the decision, task 1.4, is
+still open). The machine was an **M2 Max** MacBook Pro (macOS 15.7, other builds running beside), not the M1:
+
+| | Result | Budget |
+|---|---|---|
+| Sound against Python's | correlation 1.00000 on 30 of 30, the same lengths | ≥ 0.99 |
+| Stress and homographs | 106 of 106 words, 15 of 15 inputs as in Python | — |
+| RTF, 6 threads (the default) | 0.026–0.030 | ≤ 0.33 |
+| RTF, 1 thread | 0.054 | ≤ 0.33 |
+| First sentence (5.6 s of sound), no warming up | 0.13–0.20 s; 0.28 s on 1 thread | ≤ 1.5 s |
+| Loading the three networks, files in the disk cache | 0.6 s | — |
+| Memory | 266 MB loaded, 293 MB after 30 sentences, 360 MB at the peak, 60 MB after unloading | — |
+| Added to a stripped binary (`bench`, 3.9 MB → 33.8 MB) | **29.9 MB** (28.5 MiB), 9.0 MB zipped | ≤ 25 MB: **over** |
+
+The maintainer accepted the M2 Max in place of the M1 (2026-12-23). The M1 is expected within the time budgets, not
+measured: the same networks and PyTorch give RTF 0.057 on the older
+A10X (iPad Pro 10.5, the iOS app's spike).
+
+What could shrink the runtime:
+- **Only the operators of the three networks** (`SELECTED_OP_LIST`, 147 names from the `.ptl` files' `bytecode.pkl`),
+  built as a trial: passes every reference at the same speed, adds 25.8 MB (24.6 MiB), 7.6 MB zipped — still just over.
+  A new export with another operator would need a new list.
+- **The Sobol sequence's table**, 3.2 MB of numbers no network uses, stays even in that build. With both, about 22.5 MB:
+  an estimate, not built; it needs a patch to PyTorch or a stub at linking.
+- Not worth it: XNNPACK and QNNPACK, 0.3 MB together once linked.
+- The rest is mostly kernels (9.3 MB) and operator registration (6.6 MB); a tracing-based build would cut there, with a
+  tracer run over the networks. Not tried.
+
 ### 3. What lives where
 - **Core** (`core/src/speech/`): the sentences of a book from a `Locator` on, each with its `Locator` range and its
   pause, from the same model the typesetter uses (so the highlight is exactly the sentence); `russian_numbers` and the
