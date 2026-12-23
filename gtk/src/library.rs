@@ -15,6 +15,7 @@ use forzac_core::library::{self, CoverStyle, View};
 use forzac_core::log;
 use forzac_core::model::Series;
 use forzac_core::settings::Settings;
+use forzac_core::speech::voices;
 use forzac_core::state::{Entry, Store};
 use forzac_core::update;
 use gtk::subclass::prelude::*;
@@ -43,7 +44,7 @@ fn cache_dir() -> PathBuf {
 
 /// The cached thumbnail of the book `id`: a JPEG (a PNG for a cover with transparency), or an empty file when the book
 /// has no cover.
-fn thumbnail(id: &str) -> PathBuf {
+pub fn thumbnail(id: &str) -> PathBuf {
     cache_dir().join(id)
 }
 
@@ -2172,6 +2173,11 @@ impl Library {
         let devices = gtk::Box::new(gtk::Orientation::Vertical, 2);
         sheet.append(&devices);
 
+        if crate::aloud::AVAILABLE {
+            sheet.append(&label(tr("Voices"), "settings-heading"));
+            sheet.append(&voice_rows());
+        }
+
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         buttons.set_homogeneous(true);
         buttons.set_margin_top(12);
@@ -2765,6 +2771,11 @@ impl Library {
         support.add_css_class("question-body");
         support.set_max_width_chars(40);
         sheet.append(&support);
+        if crate::aloud::AVAILABLE {
+            for pack in voices::PACKS {
+                sheet.append(&voice_credit(pack));
+            }
+        }
         for l in [&source, &support] {
             l.connect_activate_link(|label, uri| {
                 let window = label.root().and_downcast::<gtk::Window>();
@@ -3268,6 +3279,88 @@ impl Library {
     pub fn book_count(&self) -> usize {
         self.books.borrow().len()
     }
+}
+
+/// Settings › Voices: the downloaded voices, each with its size, its credit and "Delete"; nothing here starts a download.
+fn voice_rows() -> gtk::Box {
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    fill_voice_rows(&rows);
+    rows
+}
+
+fn fill_voice_rows(rows: &gtk::Box) {
+    while let Some(child) = rows.first_child() {
+        rows.remove(&child);
+    }
+    let there: Vec<_> = voices::PACKS.iter().filter(|p| p.downloaded(&crate::aloud::folder())).collect();
+    if there.is_empty() {
+        rows.append(&label(tr("Voices download when you first read a book aloud."), "question-body"));
+    }
+    let small = |text: &str| {
+        let b = gtk::Button::builder().label(text).focusable(false).valign(gtk::Align::Center).build();
+        b.add_css_class("sheet-button");
+        b.add_css_class("small");
+        b
+    };
+    for pack in there {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        column.set_hexpand(true);
+        // One voice so far: Russian.
+        let size = (pack.size() / 1_000_000).to_string();
+        let name = label(&fill(tr("{language} · {n} MB"), &[("language", tr("Russian")), ("n", &size)]), "about-authors");
+        column.append(&name);
+        column.append(&voice_credit(pack));
+        row.append(&column);
+        // The question takes the row's place: the settings are a sheet themselves.
+        let (delete, keep, sure) = (small(tr("Delete")), small(tr("Cancel")), small(tr("Delete")));
+        sure.add_css_class("filled");
+        for b in [&keep, &sure] {
+            b.set_visible(false);
+        }
+        for b in [&delete, &keep, &sure] {
+            row.append(b);
+        }
+        let ask = {
+            let (delete, keep, sure, credit) = (delete.clone(), keep.clone(), sure.clone(), column.last_child());
+            let own = name.text();
+            move |on: bool| {
+                name.set_text(if on { tr("Delete the voice?") } else { &own });
+                if let Some(credit) = &credit {
+                    credit.set_visible(!on);
+                }
+                delete.set_visible(!on);
+                keep.set_visible(on);
+                sure.set_visible(on);
+            }
+        };
+        let a = ask.clone();
+        delete.connect_clicked(move |_| a(true));
+        keep.connect_clicked(move |_| ask(false));
+        let rows_ = rows.downgrade();
+        sure.connect_clicked(move |_| {
+            if let Err(e) = crate::aloud::delete(pack) {
+                eprintln!("cannot delete the voice: {e}");
+            }
+            if let Some(rows) = rows_.upgrade() {
+                fill_voice_rows(&rows);
+            }
+        });
+        rows.append(&row);
+    }
+}
+
+/// "Xenia voice by Silero", its author a link: the credit its licence asks for.
+fn voice_credit(pack: &voices::Pack) -> gtk::Label {
+    let l = label("", "question-body");
+    let credit = glib::markup_escape_text(tr("Xenia voice by Silero"));
+    l.set_markup(&credit.replace(pack.author, &format!("<a href=\"{}\">{}</a>", pack.link, pack.author)));
+    l.connect_activate_link(|label, uri| {
+        let window = label.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new(uri).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+        glib::Propagation::Stop
+    });
+    l
 }
 
 /// What a key does in the library.

@@ -12,8 +12,8 @@
 //! rises), `--strokes N` highlights N paragraphs one after another (the marker's stroke), each printing the same
 //! statistics; `--mouse "down X Y; drag X Y; up X Y; click X Y N"` sends those mouse events to the page's handlers after
 //! the first frame, 0.15 s apart, and leaves the window open; `--show-menu` the menu and `--show-help` the help (with `--png`: the whole
-//! window is saved once it has faded in); `--size WxH` makes the window W × H instead of 760 × 980 (`1920x1080`: a
-//! two-page spread).
+//! window is saved once it has faded in); `--aloud` reads the page aloud (with `--png`: saved 6 s later); `--size WxH`
+//! makes the window W × H instead of 760 × 980 (`1920x1080`: a two-page spread).
 //! With any of them the reading state is neither read nor written.
 //!
 //! Without a file, the library is shown (`library.rs`); `--measure` then prints the time to its first frame and to its
@@ -21,6 +21,9 @@
 //! remembered in `$XDG_DATA_HOME/forzac/state`, cover thumbnails in `$XDG_CACHE_HOME/forzac/covers`. Books are read
 //! from the Books folder (`~/Books`, `~/Книги`): a book opened from elsewhere is copied there first (`books-folder`).
 
+mod aloud;
+mod aloud_media;
+mod aloud_player;
 mod appearance;
 mod fonts;
 mod help;
@@ -230,6 +233,13 @@ fn main() -> glib::ExitCode {
         let state = store.borrow().path().to_owned();
         app.connect_shutdown(move |_| drop(sync_state(&state)));
     }
+    app.connect_shutdown(|_| aloud::shutdown());
+    app.connect_window_removed(|app, _| {
+        // Without a book window nobody listens.
+        if app.windows().iter().all(|w| w.has_css_class("forzac-library")) {
+            aloud::unload();
+        }
+    });
     // After the last book window, the library (as on macOS); closing it quits. Shown while the window is being removed,
     // so the application never runs out of windows.
     if !options.stateless() {
@@ -651,10 +661,18 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
     });
     actions.add_action(&highlights);
     window.insert_action_group("book", Some(&actions));
+    let player = aloud_player::Player::new(&view, &window, &overlay, &menu, (!stateless).then(|| store.clone()));
     view.add_controller(shortcuts(
         &view,
         &help,
-        PanelKeys { contents: open_contents, settings: open_settings, search: open_search, close: close_panels, menu: menu.clone() },
+        PanelKeys {
+            contents: open_contents,
+            settings: open_settings,
+            search: open_search,
+            close: close_panels,
+            menu: menu.clone(),
+            player: player.clone(),
+        },
         &window,
         save_style,
     ));
@@ -740,13 +758,20 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
                 v.set_highlights(quotes);
             })
         };
-        remember_position(&view, &window, path, store, refresh);
+        remember_position(&view, &window, path, store, refresh, &player);
         remember_size(&window, store, "window-book");
         library::cache_cover(&view.book());
         keep_awake(app, &window);
         WINDOWS.with(|w| w.borrow_mut().push((canonical, window.downgrade())));
         VIEWS.with(|v| v.borrow_mut().push(view.downgrade()));
     }
+
+    // After the position is saved: closing the window stops reading aloud.
+    let p = player.clone();
+    window.connect_close_request(move |_| {
+        p.close();
+        glib::Propagation::Proceed
+    });
 
     // A view has one first-frame slot: the measurements below take these events along.
     let play_mouse = {
@@ -774,6 +799,7 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
         let options = options.clone();
         let window = window.clone();
         let menu = menu.clone();
+        let aloud = std::env::args().any(|a| a == "--aloud").then(|| player.clone());
         view.connect_first_frame(move |view| {
             if std::env::args().any(|a| a == "--show-menu") {
                 menu.open();
@@ -788,13 +814,23 @@ fn open_window(app: &gtk::Application, path: &Path, options: &Options, store: &S
             if options.page > 0 {
                 view.go_to_page(options.page);
             }
+            if let Some(player) = aloud.clone() {
+                // After the frame that shows the page.
+                glib::timeout_add_local_once(Duration::from_millis(300), move || player.key(aloud_player::Key::Toggle));
+            }
             play_mouse(view);
-            if let Some(png) =
-                options.png.clone().filter(|_| std::env::args().any(|a| a == "--show-help" || a == "--show-menu" || a == "--mouse"))
+            if let Some(png) = options
+                .png
+                .clone()
+                .filter(|_| std::env::args().any(|a| ["--show-help", "--show-menu", "--mouse", "--aloud"].contains(&a.as_str())))
             {
                 // The whole window once the help has faded in or the events have played.
                 let window = window.clone();
-                let wait = if options.mouse.is_some() { 1500 } else { 400 };
+                let wait = match () {
+                    _ if std::env::args().any(|a| a == "--aloud") => 6000,
+                    _ if options.mouse.is_some() => 1500,
+                    _ => 400,
+                };
                 glib::timeout_add_local_once(Duration::from_millis(wait), move || {
                     save_window_png(&window, &png);
                     window.close();
@@ -974,7 +1010,14 @@ fn save_window_png(window: &gtk::ApplicationWindow, path: &std::path::Path) {
 /// Saves the reading position when the book opens, `SAVE_DELAY` after the last move and when the window closes; with
 /// it, the reading log (`reading-log`): the reader's keys, clicks, scrolls, moves and jumps are counted, and appended
 /// at most once a minute with the delayed save and always when the window is left or closed.
-fn remember_position(view: &PageView, window: &gtk::ApplicationWindow, path: &Path, store: &SharedStore, refresh: Rc<dyn Fn()>) {
+fn remember_position(
+    view: &PageView,
+    window: &gtk::ApplicationWindow,
+    path: &Path,
+    store: &SharedStore,
+    refresh: Rc<dyn Fn()>,
+    player: &Rc<aloud_player::Player>,
+) {
     let reading = Rc::new(RefCell::new(log::Reading::new(now_ms())));
     let event: Rc<dyn Fn(log::Event)> = {
         let (view, reading) = (view.downgrade(), reading.clone());
@@ -1000,33 +1043,52 @@ fn remember_position(view: &PageView, window: &gtk::ApplicationWindow, path: &Pa
     };
     let save = {
         let (view, store, path, append) = (view.downgrade(), store.clone(), path.to_owned(), append.clone());
+        let player = Rc::downgrade(player);
         Rc::new(move || {
             let Some(view) = view.upgrade() else { return };
-            if let Err(e) = store.borrow_mut().save_position(&view.book(), &path, view.locator(), view.finished()) {
+            // The place read, or the sentence the voice reads.
+            let spoken = player.upgrade().and_then(|p| p.spoken());
+            let finished = spoken.is_none() && view.finished();
+            if let Err(e) = store.borrow_mut().save_position(&view.book(), &path, spoken.unwrap_or_else(|| view.locator()), finished) {
                 eprintln!("cannot save the reading state: {e}");
             }
-            if view.finished()
-                && let Err(e) = log::finish(&store.borrow(), &view.book(), now_ms())
-            {
+            if finished && let Err(e) = log::finish(&store.borrow(), &view.book(), now_ms()) {
                 eprintln!("cannot write the reading log: {e}");
             }
             append(false);
         })
     };
     let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-    let (p, s, ev, v) = (pending.clone(), save.clone(), event.clone(), view.downgrade());
+    let save_soon: Rc<dyn Fn()> = {
+        let (p, s) = (pending.clone(), save.clone());
+        Rc::new(move || {
+            if let Some(id) = p.borrow_mut().take() {
+                id.remove();
+            }
+            let (p2, s2) = (p.clone(), s.clone());
+            *p.borrow_mut() = Some(glib::timeout_add_local_once(SAVE_DELAY, move || {
+                p2.borrow_mut().take(); // fired: the id is no longer valid
+                s2();
+            }));
+        })
+    };
+    let (soon, ev, v) = (save_soon.clone(), event.clone(), view.downgrade());
     view.connect_moved(move || {
         if let Some(view) = v.upgrade() {
             ev(if view.jumped() { log::Event::Jumped } else { log::Event::Moved });
         }
+        soon();
+    });
+    // The voice came to another sentence, or stopped.
+    let (p, s) = (pending.clone(), save.clone());
+    player.connect_save(move |now| {
+        if !now {
+            return save_soon();
+        }
         if let Some(id) = p.borrow_mut().take() {
             id.remove();
         }
-        let (p2, s2) = (p.clone(), s.clone());
-        *p.borrow_mut() = Some(glib::timeout_add_local_once(SAVE_DELAY, move || {
-            p2.borrow_mut().take(); // fired: the id is no longer valid
-            s2();
-        }));
+        s();
     });
     // Every key, click and scroll in the window is the reader's action.
     let keys = gtk::EventControllerKey::new();
@@ -1225,6 +1287,7 @@ struct PanelKeys {
     search: Rc<dyn Fn()>,
     close: Rc<dyn Fn() -> bool>,
     menu: Rc<menu::Menu>,
+    player: Rc<aloud_player::Player>,
 }
 
 fn shortcuts(
@@ -1234,7 +1297,7 @@ fn shortcuts(
     window: &gtk::ApplicationWindow,
     save_style: Rc<dyn Fn()>,
 ) -> gtk::ShortcutController {
-    let PanelKeys { contents: open_contents, settings: open_settings, search: open_search, close: close_panels, menu } = panels;
+    let PanelKeys { contents: open_contents, settings: open_settings, search: open_search, close: close_panels, menu, player } = panels;
     let controller = gtk::ShortcutController::new();
     let add = |trigger: &str, f: Box<dyn Fn()>| {
         let action = gtk::CallbackAction::new(move |_, _| {
@@ -1344,15 +1407,28 @@ fn shortcuts(
             save();
         }),
     );
+    use aloud_player::Key;
+    for (trigger, key) in [
+        ("a", Key::Toggle),
+        ("<Shift>a", Key::Close),
+        ("comma", Key::Previous),
+        ("period", Key::Next),
+        ("less", Key::Slower),
+        ("greater", Key::Faster),
+    ] {
+        let p = player.clone();
+        add(trigger, Box::new(move || p.key(key)));
+    }
     let h = help.clone();
     add("question", Box::new(move || h.show()));
     let v = view.clone();
     add(
         "Escape",
         Box::new(move || {
-            // A panel, else the focused marker or link, else the match highlight (the help takes its own keys).
-            if !close_panels() && !v.unfocus() {
-                v.clear_match();
+            // A panel, else the focused marker or link, else the match highlight, else reading aloud (the help takes its
+            // own keys).
+            if !close_panels() && !v.unfocus() && !v.clear_match() {
+                player.close();
             }
         }),
     );

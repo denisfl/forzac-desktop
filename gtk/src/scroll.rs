@@ -392,6 +392,7 @@ impl PageView {
             s.column.placed = true;
         }
         normalize(s, h);
+        Self::draw_speaking_column(s, snapshot, h);
         // While the column moves, a chapter not laid out yet is left for the background (drawn when it arrives).
         let still = s.column.motion.is_none() && s.column.glide.is_none();
         for_tiles(s, 0.0, h, h, still, |y, node, _| {

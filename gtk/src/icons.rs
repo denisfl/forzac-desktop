@@ -16,6 +16,17 @@ pub const PLUS: Paths = &["M5 12h14", "M12 5v14"];
 pub const MENU: Paths = &["M4 12h16", "M4 6h16", "M4 18h16"];
 pub const DOWNLOAD: Paths = &["M12 15V3", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5"];
 pub const SEARCH: Paths = &["M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0", "m21 21-4.3-4.3"];
+pub const HEADPHONES: Paths =
+    &["M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"];
+pub const SKIP_BACK: Paths = &["M19 20 9 12l10-8v16z", "M5 19V5"];
+pub const SKIP_FORWARD: Paths = &["m5 4 10 8-10 8V4z", "M19 5v14"];
+pub const MOON: Paths = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
+/// Filled (`Icon::filled`), as the phone apps' players.
+pub const PLAY: Paths = &["M5.3 1.3 22.7 12 5.3 22.7z"];
+pub const PAUSE: Paths = &[
+    "M4 2.7a1.3 1.3 0 0 1 1.3-1.4H8a1.3 1.3 0 0 1 1.3 1.4v18.6A1.3 1.3 0 0 1 8 22.7H5.3A1.3 1.3 0 0 1 4 21.3z",
+    "M14.7 2.7A1.3 1.3 0 0 1 16 1.3h2.7A1.3 1.3 0 0 1 20 2.7v18.6a1.3 1.3 0 0 1-1.3 1.4H16a1.3 1.3 0 0 1-1.3-1.4z",
+];
 pub const ALIGN_JUSTIFY: Paths = &["M3 6h18", "M3 12h18", "M3 18h18"];
 pub const ALIGN_LEFT: Paths = &["M3 6h18", "M3 12h12", "M3 18h15"];
 pub const SPACING: [Paths; 3] =
@@ -42,6 +53,7 @@ mod imp {
     pub struct Icon {
         pub paths: Cell<Paths>,
         pub size: Cell<i32>,
+        pub filled: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -68,7 +80,11 @@ mod imp {
             snapshot.scale(scale, scale);
             for d in self.paths.get() {
                 if let Ok(path) = gsk::Path::parse(d) {
-                    snapshot.append_stroke(&path, &stroke, &widget.color());
+                    if self.filled.get() {
+                        snapshot.append_fill(&path, gsk::FillRule::Winding, &widget.color());
+                    } else {
+                        snapshot.append_stroke(&path, &stroke, &widget.color());
+                    }
                 }
             }
             snapshot.restore();
@@ -91,5 +107,18 @@ impl Icon {
         icon.set_halign(gtk::Align::Center);
         icon.set_valign(gtk::Align::Center);
         icon
+    }
+
+    /// The same with its paths filled.
+    pub fn filled(paths: Paths, size: i32) -> Self {
+        let icon = Self::new(paths, size);
+        icon.imp().filled.set(true);
+        icon
+    }
+
+    pub fn set_paths(&self, paths: Paths) {
+        if self.imp().paths.replace(paths) != paths {
+            self.queue_draw();
+        }
     }
 }

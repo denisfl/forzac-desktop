@@ -6,7 +6,9 @@
   and run (`core/examples/silero`, feature `silero`): 1.00000 on 30 of 30, stress and homographs as in Python; on an
   M2 Max RTF 0.026, load 0.6 s (design, decision 2), accepted in place of the M1 (maintainer)
 - [ ] 1.2 The same for Linux aarch64 and x86_64 (built in `ci/` containers) — ✓ the references pass on the Pi 5 and in
-  an x86_64 container; the x86_64 build's CPU requirements (AVX2) written down
+  an x86_64 container; the x86_64 build's CPU requirements (AVX2) written down — 2026-12-23: both built
+  (`scripts/pytorch-linux.sh`), 30 of 30 in aarch64 and x86_64 containers; no AVX needed (design, open questions).
+  Open: the Pi 5
 - [ ] 1.3 Measurements on hardware — ✓ RTF ≤ 0.33 and first sentence ≤ 1.5 s with the networks loaded on the Pi 5 and
   the M1; library size per target ≤ 25 MB; memory while loaded — 2026-12-23, macOS on an M2 Max, not the M1: RTF and
   first sentence within the budgets, 293 MB while loaded; **the size is over: +29.9 MB**, +25.8 MB with only the
@@ -51,16 +53,21 @@
 
 ## 3. GTK shell
 
-- [ ] 3.1 Keys `a`, `Shift+A`, `,` `.` `<` `>` — ✓ none taken in either shell or by the help card; the help's "Read
+- [x] 3.1 Keys `a`, `Shift+A`, `,` `.` `<` `>` — ✓ none taken in either shell or by the help card; the help's "Read
   aloud" section
-- [ ] 3.2 The top bar's button (headphones icon), only for text books with a voice
-- [ ] 3.3 Sound through `cpal`, taken from `Output::pull`, pause within 200 ms, device loss pauses — ✓ 30 minutes on
+- [x] 3.2 The top bar's button (headphones icon), only for text books with a voice
+- [ ] 3.3 Sound through ALSA (design, decision 3), taken from `Output::pull`, pause within 200 ms, device loss pauses — ✓ 30 minutes on
   the Pi 5 without a gap longer than the pause + 150 ms
 - [ ] 3.4 The highlight in each theme's colour, automatic turns in "Slide" and "Scroll", "Back to reading" — ✓ no extra
   missed frames against key turns (`--turns`-style measurement)
-- [ ] 3.5 The player: expanded, the pill after 4 s, progress ring and lines, "Try again", speed, sleep timer
+- [x] 3.5 The player: expanded, the pill after 4 s, progress ring and lines, "Try again", speed, sleep timer
 - [ ] 3.6 MPRIS over GIO D-Bus — ✓ `playerctl play-pause`, `next`, `metadata` on the Pi 5 desktop
-- [ ] 3.7 Settings › Voices: the row, the credit, Delete with its question
+- [x] 3.7 Settings › Voices: the row, the credit, Delete with its question
+
+Done 2026-12-23 in a container (sway, X11, PulseAudio with a null sink), under the feature `silero` of `gtk/`: 3.1, 3.2,
+3.5 and 3.7. Open, all on the Pi 5's desktop: 3.3 — half an hour of reading, headphones unplugged under PipeWire (a lost
+PulseAudio pauses); 3.4 — works in both modes and in a spread, its frames not measured; 3.6 — `playerctl` works
+against a bare session bus, not tried with a desktop's media keys. The voice's download was seen only failing.
 
 ## 4. macOS shell
 

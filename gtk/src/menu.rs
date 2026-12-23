@@ -33,6 +33,8 @@ pub struct Menu {
     top: gtk::Box,
     bottom: gtk::Box,
     content: gtk::Box,
+    /// "Read aloud", only in a book with a voice.
+    aloud: gtk::Button,
     section: gtk::Label,
     book: gtk::Label,
     slider: Slider,
@@ -46,6 +48,8 @@ pub struct Menu {
     hide: Rc<RefCell<Option<glib::SourceId>>>,
     actions: RefCell<Option<Actions>>,
     view: glib::WeakRef<PageView>,
+    /// Called when the menu opened or closed.
+    toggled: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 /// A 48 px round button with a Lucide icon and a tooltip.
@@ -87,9 +91,12 @@ impl Menu {
         let book = label(&["bar-book", "muted"]);
         titles.append(&section);
         titles.append(&book);
+        let aloud = icon_button(icons::HEADPHONES, &format!("{} (a)", tr("Read aloud")));
+        aloud.set_visible(false);
         let contents = icon_button(icons::LIST, tr("Contents"));
         top.append(&back);
         top.append(&titles);
+        top.append(&aloud);
         top.append(&contents);
 
         // The bottom bar: the slider, then the page and the hint beside "Aa".
@@ -132,6 +139,7 @@ impl Menu {
             top,
             bottom,
             content,
+            aloud,
             section,
             book,
             slider,
@@ -143,6 +151,7 @@ impl Menu {
             hide: Rc::default(),
             actions: RefCell::new(None),
             view: view.downgrade(),
+            toggled: RefCell::new(None),
         });
         let act = |f: fn(&Actions)| {
             let menu = Rc::downgrade(&menu);
@@ -194,6 +203,34 @@ impl Menu {
         *self.actions.borrow_mut() = Some(actions);
     }
 
+    /// The book has a voice: shows "Read aloud", which closes the menu and calls `f`.
+    pub fn set_aloud(self: &Rc<Self>, f: impl Fn() + 'static) {
+        self.aloud.set_visible(true);
+        let menu = Rc::downgrade(self);
+        self.aloud.connect_clicked(move |_| {
+            if let Some(menu) = menu.upgrade() {
+                menu.close();
+            }
+            f();
+        });
+    }
+
+    /// Calls `f` when the menu opened or closed.
+    pub fn connect_toggled(&self, f: impl Fn() + 'static) {
+        *self.toggled.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn toggled(&self) {
+        if let Some(f) = self.toggled.borrow().as_ref() {
+            f();
+        }
+    }
+
+    /// How much of the window's foot the open menu takes; 0 when it is closed.
+    pub fn foot(&self) -> i32 {
+        if self.is_open() { self.bottom.measure(gtk::Orientation::Vertical, -1).1 } else { 0 }
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.get()
     }
@@ -217,6 +254,7 @@ impl Menu {
         for bar in [&self.top, &self.bottom] {
             bar.set_visible(true);
         }
+        self.toggled();
         // The transition needs a frame with the closed style first.
         let (top, bottom, open) = (self.top.clone(), self.bottom.clone(), self.open.clone());
         self.top.add_tick_callback(move |_, _| {
@@ -247,6 +285,7 @@ impl Menu {
         if let Some(old) = self.hide.replace(Some(id)) {
             old.remove();
         }
+        self.toggled();
         true
     }
 

@@ -33,6 +33,7 @@ cargo test -p forzac-core
 FORZAC_CORPUS=~/Books cargo test -p forzac-core --test corpus
 FORZAC_SILERO=voice-folder cargo test -p forzac-core silero   # the Russian voice's files and their reference/, never committed
 cargo run --release -p forzac-gtk -- book.fb2.zip          # Linux; a PDF needs FORZAC_PDFIUM=$(scripts/pdfium.sh)/lib/libpdfium.so
+PYTORCH_LITE=$(scripts/pytorch-linux.sh) cargo run --release -p forzac-gtk --features silero -- book.fb2   # Linux with "Read aloud"
 macos/build.sh                                             # macOS: macos/build/Forzac and Forzac.app (signed ad hoc)
 scripts/package-macos.sh X.Y.Z                             # macOS: the DMG and its .sha256, after macos/build.sh
 cargo run --release -p forzac-core --example bench -- book.fb2.zip

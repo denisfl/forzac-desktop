@@ -31,6 +31,8 @@ use crate::fonts::Fonts;
 mod scroll;
 #[path = "selection.rs"]
 mod selection;
+#[path = "speaking.rs"]
+mod speaking;
 
 pub(crate) use selection::latin;
 
@@ -313,6 +315,8 @@ pub struct State {
     ribbon: Option<Ribbon>,
     /// "Scroll": the ribbons sliding out of their slots or back into them.
     slides: Vec<scroll::Slide>,
+    /// The sentence read aloud (`read-aloud`).
+    speaking: Option<(Locator, Locator)>,
     /// The selection, its bar and the highlights.
     text: selection::Texts,
     turn: Option<Turn>,
@@ -336,7 +340,7 @@ mod imp {
         pub refresh: std::cell::Cell<i64>,
         pub on_first_frame: RefCell<Option<FirstFrame>>,
         /// Called when the reading position changes.
-        pub on_moved: RefCell<Option<Box<dyn Fn()>>>,
+        pub on_moved: RefCell<Vec<Box<dyn Fn()>>>,
         /// Called to open a note or an external link.
         pub on_open: RefCell<Option<OnOpen>>,
         /// Called with the bookmarks after they change (to save them).
@@ -446,6 +450,7 @@ impl PageView {
             bookmarks: Vec::new(),
             ribbon: None,
             slides: Vec::new(),
+            speaking: None,
             text: Default::default(),
             turn: None,
             mode: Mode::Slide,
@@ -1060,7 +1065,7 @@ impl PageView {
 
     /// Calls `f` whenever the reading position changes (to save it).
     pub fn connect_moved(&self, f: impl Fn() + 'static) {
-        *self.imp().on_moved.borrow_mut() = Some(Box::new(f));
+        self.imp().on_moved.borrow_mut().push(Box::new(f));
     }
 
     /// How long since the page last changed (since the view was created, if it has not).
@@ -1070,7 +1075,7 @@ impl PageView {
 
     fn moved(&self) {
         self.imp().last_move.set(Some(std::time::Instant::now()));
-        if let Some(f) = self.imp().on_moved.borrow().as_ref() {
+        for f in self.imp().on_moved.borrow().iter() {
             f();
         }
     }
@@ -1499,7 +1504,7 @@ impl PageView {
             if far {
                 s.pill = None;
             }
-            let visible = s.pill.is_some() && !s.back.is_empty() && !s.at_end && !s.column_end;
+            let visible = s.pill.is_some() && !s.back.is_empty() && !s.at_end && !s.column_end && s.speaking.is_none();
             if visible != s.pill_shown {
                 s.pill_shown = visible;
                 s.pill_change = Some(now);
@@ -1556,7 +1561,7 @@ impl PageView {
                 Self::draw_slot_ribbons(s, snapshot, h, now, refresh);
                 return;
             }
-            let current = if s.at_end { Self::end_node(s) } else { Self::screen_node(s) };
+            let current = if s.at_end { Self::end_node(s) } else { Self::screen_node(s).map(|n| Self::with_speaking(s, n)) };
             let Some(current) = current else { return };
             let progress: f32 =
                 s.turn.as_mut().map(|t| ((now - *t.start.get_or_insert(now)) as f32 / TURN as f32).clamp(0.0, 1.0)).unwrap_or(1.0);
@@ -1627,7 +1632,7 @@ impl PageView {
         let h = WidgetExt::height(self) as f32;
         let animate = self.with(|s| {
             let from_ribbon = Self::ribbon_dx(s, h);
-            let from = Self::screen_node(s);
+            let from = Self::screen_node(s).map(|n| Self::with_speaking(s, n));
             let step = if s.spread { 2 } else { 1 };
             s.jumped = false;
             let Some(layout) = &s.layout else { return false };
