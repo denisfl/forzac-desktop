@@ -4,6 +4,8 @@
 //! one and a few around it, for "Scroll"). Pointers in a [`ForzacPage`] stay valid until the next call on the same
 //! document; strings and lists a function returns stay valid as long as the function says.
 
+mod aloud;
+
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};

@@ -44,7 +44,10 @@
   — 2026-12-23: `core/src/speech/voices.rs`, through `curl`; tested over plain HTTP against a local server, the list
   against the exported files; not yet the whole voice from `voices.forzac.app` (with the player, 3.5 and 4.4). "Downloaded"
   is by the files' names and sizes, their SHA-256 is checked as they come
-- [ ] 2.6 The C ABI for macOS (`ffi.rs`, `forzac.h`): sentences, the worker, PCM buffers, voice state and progress
+- [x] 2.6 The C ABI for macOS (`ffi.rs`, `forzac.h`): sentences, the worker, the sound, voice state and progress
+  — 2026-12-23: `core/src/ffi/aloud.rs`; the speed is kept in the state. A Swift program over `forzac.h` read a real book
+  for 25 s with the real voice through `AVAudioSourceNode` (rendered offline at the real pace, M2 Max): the first sound
+  after 0.09 s, no gaps, silence while paused. The macOS build itself still comes without the runtime (5.1)
 
 ## 3. GTK shell
 

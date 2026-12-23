@@ -4,6 +4,7 @@
 //! `ReadAloudController.kt`.
 
 use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -11,9 +12,33 @@ use std::time::{Duration, Instant};
 
 use super::{Sentence, sentences};
 use crate::model::{Book, Locator};
+use crate::state::Store;
 
 /// The speeds, slowest first (`<` and `>`; a click goes round).
 pub const RATES: [f32; 5] = [0.8, 1.0, 1.2, 1.5, 2.0];
+
+/// The speed kept in the state, 1 at first.
+pub fn rate(store: &Store) -> f32 {
+    store.setting(RATE).and_then(|r| r.parse().ok()).filter(|r| RATES.contains(r)).unwrap_or(1.0)
+}
+
+pub fn remember_rate(store: &mut Store, rate: f32) -> io::Result<()> {
+    store.set_setting(RATE, &rate.to_string())
+}
+
+const RATE: &str = "aloud-rate";
+
+/// The speed a click goes to: the next preset, the slowest after the fastest.
+pub fn next_rate(rate: f32) -> f32 {
+    RATES.into_iter().find(|&r| r > rate).unwrap_or(RATES[0])
+}
+
+/// The next preset up or down; the last one stays.
+pub fn step_rate(rate: f32, faster: bool) -> f32 {
+    let next = if faster { RATES.into_iter().find(|&r| r > rate) } else { RATES.into_iter().rfind(|&r| r < rate) };
+    next.unwrap_or(rate)
+}
+
 /// The sentence heard and those after it that the worker makes ahead.
 const PLANNED: usize = 3;
 

@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use sha2::{Digest, Sha256};
 
+use crate::model::Book;
+
 /// A language's voice.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Pack {
@@ -38,8 +40,9 @@ const fn file(name: &'static str, size: u64, sha256: &'static str) -> VoiceFile 
     VoiceFile { name, size, sha256 }
 }
 
-/// Silero's `v5_6_ru`, speaker `xenia`, taken apart by the Android repository's `tools/silero/export.py`.
-const PACKS: &[Pack] = &[Pack {
+/// The voices, one a language. Russian: Silero's `v5_6_ru`, speaker `xenia`, taken apart by the Android
+/// repository's `tools/silero/export.py`.
+pub const PACKS: &[Pack] = &[Pack {
     language: "ru",
     id: "ru-xenia",
     name: "Xenia",
@@ -64,9 +67,9 @@ pub fn of(language: &str) -> Option<&'static Pack> {
     PACKS.iter().find(|p| p.language.eq_ignore_ascii_case(first))
 }
 
-/// The downloaded voices in `voices`, the folder that holds them.
-pub fn downloaded(voices: &Path) -> impl Iterator<Item = &'static Pack> {
-    PACKS.iter().filter(move |p| p.downloaded(voices))
+/// The voice that reads `book`; none for a book without text (a PDF, a picture book).
+pub fn of_book(book: &Book) -> Option<&'static Pack> {
+    if book.chapters.is_empty() { None } else { of(&super::language(book)) }
 }
 
 impl Pack {

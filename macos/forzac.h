@@ -321,6 +321,76 @@ void forzac_sentences_free(ForzacSentences *sentences);
 // first 2000 letters Cyrillic, as Android's Book.language()); any thread.
 bool forzac_book_russian(const ForzacBook *book);
 
+// The voices (read-aloud, spec voices): one a language, a voice is its number in the app's list. `folder` holds the
+// voices, each in a folder of its own. forzac_can_read_aloud is false in a build without the voices' runtime;
+// forzac_voice_of is -1 for a book no voice reads. The strings of a ForzacVoice are valid for good.
+typedef struct {
+    const char *language;
+    const char *name;
+    const char *author;     // named with the link wherever the voice is credited
+    const char *link;
+    const char *licence;
+    uint64_t size;          // bytes, all its files
+} ForzacVoice;
+bool forzac_can_read_aloud(void);
+int32_t forzac_voice_of(const ForzacBook *book);
+uint32_t forzac_voice_count(void);
+ForzacVoice forzac_voice(uint32_t voice);
+bool forzac_voice_downloaded(uint32_t voice, const char *folder);
+bool forzac_voice_delete(uint32_t voice, const char *folder);
+// The download runs in the background, one for all who ask for the same voice; look at its state while it is 0. Freed by
+// the last one, it is cancelled and its files deleted.
+typedef struct ForzacVoiceDownload ForzacVoiceDownload;
+typedef struct {
+    uint32_t state;         // 0 downloading, 1 done, 2 no connection, 3 the disk cannot be written, 4 a damaged file
+    uint64_t bytes;         // of the voice's size
+} ForzacDownload;
+ForzacVoiceDownload *forzac_voice_download(uint32_t voice, const char *folder);
+ForzacDownload forzac_voice_download_state(const ForzacVoiceDownload *download);
+void forzac_voice_download_free(ForzacVoiceDownload *download);
+
+// A loaded voice: read from `folder` in the background (never in a build without the runtime). `changed(ctx)` comes on
+// other threads, the audio device's too: it must only wake the main thread, which then calls forzac_reader_update; not
+// after forzac_speaker_close returned. forzac_speaker_rate is samples a second, 0 while loading, -1 when it did not load.
+// Before the process exits: close the speakers, then forzac_speakers_finish.
+typedef struct ForzacSpeaker ForzacSpeaker;
+ForzacSpeaker *forzac_speaker_open(uint32_t voice, const char *folder, void (*changed)(void *ctx), void *ctx);
+int32_t forzac_speaker_rate(const ForzacSpeaker *speaker);
+void forzac_speaker_close(ForzacSpeaker *speaker);
+void forzac_speakers_finish(void);
+// The sound, for the audio device's thread: mono samples from -1 to 1, silence while there is nothing to hear. Free it
+// once the device no longer pulls; it may outlive the speaker.
+typedef struct ForzacOutput ForzacOutput;
+ForzacOutput *forzac_speaker_output(const ForzacSpeaker *speaker);
+void forzac_output_pull(const ForzacOutput *output, float *out, uint32_t count);
+void forzac_output_free(ForzacOutput *output);
+
+// A book read aloud, on the main thread: from the page [from, to), paused; `to` and `resume` (the sentence last read) may
+// be NULL. NULL when nothing is left to read. One reader is heard at a time: the last one that played.
+typedef struct ForzacReader ForzacReader;
+typedef struct {
+    ForzacLocator start;    // the sentence heard, or to be heard when playing goes on: the highlight and the position
+    ForzacLocator end;
+    bool playing;
+    bool waiting;           // playing with nothing to hear yet
+    const char *error;      // why reading stopped by itself, for the log, or NULL; valid until the next call
+    float rate;
+    int32_t timer;          // minutes, 0 off, -1 to the end of the chapter
+    uint32_t minutes_left;  // of a timer of minutes
+} ForzacReading;
+ForzacReader *forzac_reader_new(const ForzacSpeaker *speaker, const ForzacBook *book, ForzacLocator from,
+                                const ForzacLocator *to, const ForzacLocator *resume, float rate);
+void forzac_reader_free(ForzacReader *reader);
+ForzacReading forzac_reader_state(ForzacReader *reader);
+bool forzac_reader_update(ForzacReader *reader);                // true when another sentence is read
+void forzac_reader_play(ForzacReader *reader);                  // from the start of the sentence
+void forzac_reader_pause(ForzacReader *reader);                 // silence at once
+bool forzac_reader_skip(ForzacReader *reader, bool forward);    // false at the book's ends
+void forzac_reader_set_rate(ForzacReader *reader, float rate);  // from the next sentence on
+void forzac_reader_set_timer(ForzacReader *reader, int32_t timer);
+int32_t forzac_next_timer(int32_t timer);       // the one a click goes to
+float forzac_next_rate(float rate, int32_t by); // 0: the one a click goes to; -1 slower, 1 faster, staying at the ends
+
 // The book's pages (the menu, the foot, the lists): a count made for the current window and settings on the main
 // thread, run on a background one, installed on the main thread (true: the pages' feet changed, draw them again). Until
 // installed, and after a style change, forzac_book_pages is 0. forzac_page draws "N of M" in the foot once installed.
@@ -388,6 +458,9 @@ bool forzac_state_save_position(ForzacState *state, const ForzacDocument *doc, F
 const ForzacRecent *forzac_state_recent(ForzacState *state, uint32_t n, uint32_t *count);
 // Removes the book from the library (its bookmarks and highlights stay).
 bool forzac_state_forget(ForzacState *state, const char *id);
+// The speed reading aloud starts at, as last chosen (1 at first); setting is false when the state cannot be written.
+float forzac_state_aloud_rate(const ForzacState *state);
+bool forzac_state_set_aloud_rate(ForzacState *state, float rate);
 // "Mark as finished": 100 % read and in the reading log; the place stays.
 bool forzac_state_mark_finished(ForzacState *state, const char *id, const char *path, const char *title, const char *authors);
 // "Read again": the book's place is its start; the reading log stays.
