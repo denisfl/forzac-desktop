@@ -91,7 +91,8 @@ frame more missed of 514, once as the voice loads. Headphones unplugged were a v
 - [ ] 5.2 `voices.forzac.app/ru-xenia-1/`, already served for the iOS app: the licence text and a note beside the files
   (CC BY-NC-SA 4.0, credit and link, converted by `export.py` with weights unchanged, no commercial use) — ✓ the
   files' SHA-256 equal the app's table
-- [ ] 5.3 The release workflow builds the runtime per target (or caches it) — ✓ a tag builds all assets
+- [x] 5.3 The release workflow builds the runtime per target (or caches it) — ✓ a tag builds all assets — v0.21.0,
+  2026-12-24: 9 minutes from the cache that CI on `main` had filled
 
 ## 6. Words
 
