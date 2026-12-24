@@ -89,6 +89,13 @@ A10X (iPad Pro 10.5, the iOS app's spike).
 Pi 5): the same 30, 106 and 15 as in Python; RTF 0.079 (Eigen's matrices, no Accelerate). The stripped GTK program grows
 from 8.7 to 38.3 MB: **29.5 MB**, over the budget as on macOS.
 
+**Raspberry Pi 5, 2026-12-24** (Raspberry Pi OS 13, its desktop at 1080p60): the same 30, 106 and 15; RTF 0.082 on
+4 threads, 0.141 on 1; the voice downloaded from `voices.forzac.app` in 15 s; the first sound about 1.3 s after the key
+with the networks still to load from the disk cache; 44 % of one core while reading, nothing while paused.
+
+**Decided (the maintainer, 2026-12-24): PyTorch Lite, whole, and its 30 MB accepted** over the 25 MB budget. The
+smaller builds below stay for later.
+
 What could shrink the runtime:
 - **Only the operators of the three networks** (`SELECTED_OP_LIST`, 147 names from the `.ptl` files' `bytecode.pkl`),
   built as a trial: passes every reference at the same speed, adds 25.8 MB (24.6 MiB), 7.6 MB zipped — still just over.
@@ -109,9 +116,11 @@ What could shrink the runtime:
 - **Shells**: sound output, the highlight (a range drawn like a search match, a redraw only), turning the page, the
   player, keys, the system's media controls, the Voices section.
 - **Sound**: the core gives one stream of 24 kHz mono `f32`, the pauses as silence in it (`Output::pull`), and the
-  device takes it on a thread of its own: GTK — ALSA through the `alsa` crate (PipeWire and PulseAudio answer through
-  their ALSA plugins on every target distribution), written a fiftieth of a second at a time with a tenth ahead. Not
-  `cpal`, as first planned: it is ALSA on Linux too, and brings dozens of crates for systems the GTK shell does not run on; macOS — `AVAudioEngine` with an `AVAudioSourceNode`. Not sentences scheduled as buffers in each
+  device takes it on a thread of its own: GTK — PulseAudio's simple API
+  (three functions of `libpulse-simple`, declared in `aloud.rs`), which PipeWire answers on every target distribution,
+  written a fiftieth of a second at a time with a tenth ahead. Not ALSA, tried first: its way to PipeWire is a plugin
+  package that Raspberry Pi OS 13 comes without, so the sound went to HDMI past PipeWire, or nowhere (`snd_pcm_open`
+  failed on the Pi 5, 2026-12-24). Not `cpal`: ALSA too, with dozens of crates; macOS — `AVAudioEngine` with an `AVAudioSourceNode`. Not sentences scheduled as buffers in each
   shell (`AVAudioPlayerNode`, as on iOS): a buffer given cannot be taken back, so a new speed would come a sentence late
   and the sleep timer would let the next one begin; and pausing, order and the timer are written and tested once.
 
@@ -147,10 +156,11 @@ Pi 5 and on Macs; a 4 GB Pi is checked in task 7.4.
   let go, and is made anew for the device there is on the next play. Measured on the M2 Max: 4.1 % of one core while
   reading, 0.03 % paused, 0.02 % closed.
 - Linux: an MPRIS player `org.mpris.MediaPlayer2.forzac` over GIO's D-Bus, alive only while reading aloud; Hyprland
-  and Omarchy bind media keys through `playerctl`, GNOME and KDE show it in their media widgets. A write error that
-  ALSA cannot recover from (the device went away) pauses. Under PipeWire the `default` device never goes away: the
-  stream would move to the speakers, and it is WirePlumber that pauses the players it knows by MPRIS when their output
-  is removed — to be checked on hardware (task 7.x), with our own watch of the default output if it does not.
+  and Omarchy bind media keys through `playerctl`, GNOME and KDE show it in their media widgets. A write error
+  (the sound server went away) pauses. When the output in use goes away, the server moves the stream to the next one,
+  and WirePlumber pauses the players it knows by MPRIS (`linking.pause-playback`, on by default): checked with 0.5.19
+  (Fedora, 2026-12-24). Raspberry Pi OS 13 has 0.5.8, without it: there the voice goes on through the next output.
+  Accepted for now: the Pi 5 has no speakers of its own, and our own watch of the output would need the asynchronous API.
 
 ### 8. Licences and pricing
 - `v5_6_ru` is CC BY-NC-SA 4.0 (silero-models' LICENSE), and Silero says its models are free for individuals and

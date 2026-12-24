@@ -126,7 +126,9 @@ Reading SHALL go on while the book window is not the active one, is hidden or mi
 SHALL show the book and the chapter and offer play/pause and previous/next (sentence): on macOS the Now Playing
 controls (Control Centre, the menu bar, the keyboard's media keys, AirPods), on Linux an MPRIS player on the session
 bus (`playerctl`, media keys in Hyprland, GNOME, KDE). Reading SHALL pause when the audio device in use goes away
-(headphones unplugged, Bluetooth disconnected) and SHALL NOT switch to the speakers by itself. While the voice is paused
+(headphones unplugged, Bluetooth disconnected) and SHALL NOT switch to the speakers by itself; on Linux the session
+manager does this through MPRIS, and one without that rule (WirePlumber 0.5.8 of Raspberry Pi OS 13) moves the sound to
+the next output. While the voice is paused
 or stopped, Forzac SHALL use no CPU for it, and the voice's networks SHALL be unloaded 3 minutes after the player
 closes.
 
@@ -135,5 +137,6 @@ closes.
 - **THEN** the voice pauses, and `playerctl metadata` names the book and the chapter
 
 #### Scenario: Headphones
-- **WHEN** the reader unplugs the headphones while the voice is reading
+- **WHEN** the reader unplugs the headphones while the voice is reading, on macOS or on Linux with WirePlumber that
+  pauses players
 - **THEN** reading pauses and nothing comes out of the speakers

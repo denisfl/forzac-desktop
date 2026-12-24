@@ -7,9 +7,9 @@ pkgrel=1
 pkgdesc="Offline FB2 and EPUB reader with book-quality typesetting (release build)"
 arch=(x86_64 aarch64)
 url="https://forzac.app"
-license=(MPL-2.0 OFL-1.1 LPPL-1.2 BSD-3-Clause Apache-2.0)
-# perl-file-mimeinfo: see the forzac package.
-depends=(gtk4 fontconfig perl-file-mimeinfo)
+license=(MPL-2.0 OFL-1.1 LPPL-1.2 BSD-3-Clause BSD-2-Clause MIT Apache-2.0)
+# perl-file-mimeinfo, libpulse, curl: see the forzac package.
+depends=(gtk4 fontconfig perl-file-mimeinfo libpulse curl gcc-libs)
 provides=(forzac)
 conflicts=(forzac)
 install=forzac.install

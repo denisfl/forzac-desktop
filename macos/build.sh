@@ -2,7 +2,7 @@
 # Builds the macOS shell: the core as a static library, then the Swift app against its C ABI (forzac.h),
 # as macos/build/Forzac and as macos/build/Forzac.app.
 #   macos/build.sh && macos/build/Forzac book.fb2.zip
-# FORZAC_VOICE=1: with reading aloud (PyTorch Lite, scripts/pytorch-macos.sh), off until the change read-aloud is complete.
+# FORZAC_VOICE=1: with reading aloud (PyTorch Lite, scripts/pytorch-macos.sh), as the releases are; without it no runtime is built.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The oldest macOS the app runs on (Info.plist LSMinimumSystemVersion), whatever SDK builds it.
@@ -52,6 +52,7 @@ cp "$root/macos/Forzac.icns" "$app/Resources/"
 install -d "$app/Resources/licenses"
 cp -r "$root/assets/fonts" "$app/Resources/"
 cp "$root/LICENSE" "$root/assets/hyph/hyph-ru.lic.txt" "$root/assets/hyph/hyph-en-us.lic.txt" "$app/Resources/licenses/"
+[ "${FORZAC_VOICE:-}" != 1 ] || cp "$root/assets/pytorch/LICENSES.txt" "$app/Resources/licenses/pytorch-LICENSES.txt"
 # Sparkle as its release signed it (ad hoc; its XPC services stay unused: Forzac is not sandboxed).
 install -d "$app/Frameworks"
 ditto "$root/macos/build/sparkle/Sparkle.framework" "$app/Frameworks/Sparkle.framework"

@@ -1,6 +1,7 @@
 # Omarchy is Arch: build the package with makepkg and run the app under Hyprland (or sway) in headless mode.
 #   docker build --platform linux/amd64 -t forzac-arch -f ci/arch.Dockerfile ci
-#   docker run --rm --platform linux/amd64 --cap-add SYS_NICE -v "$PWD":/src forzac-arch /src/ci/arch-check.sh /src/book.fb2.zip
+#   docker run --rm --platform linux/amd64 --cap-add SYS_NICE -v "$PWD":/src \
+#     -v FOLDER:/pytorch:ro -e PYTORCH_LITE=/pytorch forzac-arch /src/ci/arch-check.sh /src/book.fb2.zip
 FROM archlinux:latest
 # pacman's sandbox needs seccomp, which emulated x86_64 containers lack.
 RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \

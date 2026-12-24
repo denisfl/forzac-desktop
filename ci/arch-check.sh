@@ -19,6 +19,8 @@ git -C /src ls-files -co --exclude-standard -z | (cd /src && xargs -0 ls -d 2>/d
 
 # The source package, as an AUR user installs it: makepkg -si (dependencies from the repositories, then pacman -U).
 cp /src/packaging/aur/forzac/{PKGBUILD,forzac.install} forzac/
+# The voice's runtime of this release is not published yet: makepkg takes the file lying beside the PKGBUILD.
+tar -C "${PYTORCH_LITE:?the folder with include/ and lib/ that scripts/pytorch-linux.sh makes}" -cJf "forzac/pytorch-lite-$ver-x86_64.tar.xz" include lib
 # The working tree's archive, not the release's: its checksum is not the one in the PKGBUILD.
 sed -i -e "s|^source=.*|source=(\"forzac-$ver.tar.gz\")|" -e "s|^sha256sums=.*|sha256sums=('SKIP')|" forzac/PKGBUILD
 (cd forzac && time makepkg -si --noconfirm >makepkg.log 2>&1) || { tail -30 forzac/makepkg.log; exit 1; }

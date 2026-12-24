@@ -1340,7 +1340,8 @@ impl PageView {
             // SAFETY: plain system call; `who` 0 is this thread (Linux priorities are per thread).
             unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
             let Some(pages) = BookPages::count(&book, style, hyphenator, &control) else { return };
-            glib::MainContext::default().invoke(move || {
+            // Not `MainContext::invoke`: once the main loop has ended it would run this here, on the wrong thread.
+            glib::idle_add_once(move || {
                 if let Some(view) = view.upgrade() {
                     view.install_pages(Arc::new(pages));
                 }

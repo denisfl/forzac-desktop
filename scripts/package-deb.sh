@@ -1,7 +1,7 @@
 #!/bin/bash
 # Wraps a release build as a Debian package for Raspberry Pi OS: the archive layout (scripts/package-linux.sh) under
 # /usr. Build it in Debian 13 (ci/debian.Dockerfile) so the binary links that release's GTK and glibc.
-#   scripts/package-deb.sh 0.2.0      (after cargo build --release -p forzac-gtk) -> ./forzac_0.2.0_arm64.deb
+#   scripts/package-deb.sh 0.2.0      (after cargo build --release -p forzac-gtk --features silero) -> ./forzac_0.2.0_arm64.deb
 # The MIME, desktop and icon caches are refreshed by dpkg triggers; postinst only prints the default-reader hint.
 set -euo pipefail
 version=${1:?usage: scripts/package-deb.sh <version>}
@@ -25,6 +25,8 @@ The code: Mozilla Public License 2.0 (licenses/LICENSE).
 The bundled fonts in /usr/share/forzac/fonts: SIL Open Font License 1.1 (licenses/*-OFL.txt).
 PDFium in /usr/lib/forzac, by bblanchon/pdfium-binaries: BSD-3-Clause and Apache-2.0, with what it bundles under their
 own licences (licenses/pdfium).
+PyTorch Lite and its libraries, built into the binary: BSD-3-Clause, BSD-2-Clause, MIT, Apache-2.0 and MPL-2.0
+(licenses/pytorch-LICENSES.txt).
 The hyphenation patterns built into the binary: Russian LPPL 1.2 or later, English free use with the notice kept
 (licenses/hyph-*.lic.txt).
 EOF
@@ -34,7 +36,7 @@ Version: $version
 Architecture: $arch
 Maintainer: denisfl
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: libgtk-4-1 (>= 4.14), libfontconfig1, libfile-mimeinfo-perl
+Depends: libgtk-4-1 (>= 4.14), libfontconfig1, libfile-mimeinfo-perl, libstdc++6, libpulse0, curl
 Section: text
 Priority: optional
 Homepage: https://forzac.app

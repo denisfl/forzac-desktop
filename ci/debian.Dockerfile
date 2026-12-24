@@ -6,7 +6,7 @@ FROM debian:trixie
 # bundle yet, so peers are not verified; integrity still comes from the signed Release files apt checks.
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/debian.sources \
     && printf 'Acquire::https::Verify-Peer "false";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/90forzac \
-    && apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev libfontconfig-dev pkgconf gcc curl \
+    && apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev libfontconfig-dev libpulse-dev pkgconf g++ curl \
         weston libgl1-mesa-dri mesa-vulkan-drivers procps ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # Debian's rustc (1.85) is older than gtk-rs needs (1.92); only the build needs a newer one, the runtime needs GTK.

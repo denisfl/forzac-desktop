@@ -29,7 +29,7 @@ below.
 | C4 | The slider goes only when its thumb is dragged, a tap on the track does nothing (1.1.5) | A click on the track goes there | intended: a finger's accident, not a mouse's |
 | C5 | In "Scroll" the ribbon comes out of a slot at the marked line and a tap removes it (`flow-ribbon`) | The same (`parity-1-1-6`) | same, fixed 2026-12-23 |
 | C6 | Turning the phone does not move the place (1.1.6) | A resized window keeps the `Locator` (by reading the code) | same |
-| C7 | Reading aloud (1.1) | Planned (`read-aloud`, `voice-en`) | gap |
+| C7 | Reading aloud (1.1) | Russian with the same voice (`read-aloud`); English planned (`voice-en`) | gap: English |
 
 ## Recheck of 2026-11-05: Android 1.0.4
 

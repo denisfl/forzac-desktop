@@ -18,6 +18,7 @@ links never change; the version stays inside (the DMG's volume, the archives' to
 | `forzac-linux-x86_64.tar.gz` | AUR `forzac-bin`, any x86_64 Linux with GTK 4.14+ | `scripts/package-linux.sh` |
 | `forzac-linux-aarch64.tar.gz` | AUR `forzac-bin` on ARM, any aarch64 Linux with GTK 4.14+ | `scripts/package-linux.sh` |
 | `forzac-linux-arm64.deb` | Debian 13, Raspberry Pi OS 13 (arm64) | `scripts/package-deb.sh` |
+| `pytorch-lite-linux-{x86_64,aarch64}.tar.xz` | building the AUR `forzac` package: the voice's runtime | `scripts/pytorch-linux.sh` |
 | `appcast.xml` | the Mac app's updates (Sparkle): this version, the DMG's EdDSA signature | `scripts/appcast.sh` |
 | `forzac-desktop-X.Y.Z.tar.gz` | the source (MPL-2.0), the AUR `forzac` package | GitHub's tag archive (`git archive` locally) |
 | `SHA256SUMS` | checking any of the above | the release workflow (`sha256sum`) |
@@ -26,6 +27,11 @@ The scripts name their files with the version (`Forzac-X.Y.Z-macos-arm64.dmg`, â
 and writes `SHA256SUMS` before it drafts the release.
 
 Sizes for 0.1.0: DMG 9.0 MB, archives 6.3 and 6.4 MB, `.deb` 3.7 MB, source 5.0 MB.
+
+"Read aloud" (0.21.0) adds about 30 MB to the program on every platform, accepted by the maintainer on 2026-12-24
+(DMG 23.9 MB; aarch64 archive 21.7 MB, `.deb` 14.5 MB). The workflow builds the voice's runtime, PyTorch Lite, or takes
+it from the cache that CI on `main` fills: push `main` and let its CI finish before the tag, or the release builds it
+again.
 
 ## 1. Decided
 
@@ -148,20 +154,24 @@ V=X.Y.Z
 # Source archive (prefix forzac-desktop-X.Y.Z/, as the AUR forzac package expects)
 git archive --format=tar.gz --prefix=forzac-desktop-$V/ -o dist/forzac-desktop-$V.tar.gz v$V
 
+# The voice's runtime: scripts/pytorch-linux.sh in Debian 12 for each architecture (ARCH), into $PT/aarch64 and $PT/x86_64.
+PT=~/.cache/forzac/pytorch-lite/linux
+
 # Linux aarch64 archive and the Raspberry Pi OS package (native on an Apple Silicon Mac, ~3 min)
 docker build -q -t forzac-debian -f ci/debian.Dockerfile ci
-docker run --rm -v "$PWD":/src -v forzac-pi-target:/target -w /src/dist forzac-debian bash -c \
-  "cargo build --release --locked -q -p forzac-gtk --manifest-path /src/Cargo.toml \
+docker run --rm -v "$PWD":/src -v forzac-pi-target:/target -v $PT/aarch64:/pt:ro -e PYTORCH_LITE=/pt -w /src/dist forzac-debian bash -c \
+  "cargo build --release --locked -q -p forzac-gtk --features silero --manifest-path /src/Cargo.toml \
    && /src/scripts/package-linux.sh forzac-$V-linux-aarch64 && /src/scripts/package-deb.sh $V"
 
 # Linux x86_64 archive (emulated on an Apple Silicon Mac: about 6 minutes on the M1, the image included)
 docker build -q --platform linux/amd64 -t forzac-debian-amd64 -f ci/debian.Dockerfile ci
-docker run --rm --platform linux/amd64 -v "$PWD":/src -v forzac-amd64-target:/target -w /src/dist forzac-debian-amd64 \
-  bash -c "cargo build --release --locked -q -p forzac-gtk --manifest-path /src/Cargo.toml \
+docker run --rm --platform linux/amd64 -v "$PWD":/src -v forzac-amd64-target:/target -v $PT/x86_64:/pt:ro \
+  -e PYTORCH_LITE=/pt -w /src/dist forzac-debian-amd64 \
+  bash -c "cargo build --release --locked -q -p forzac-gtk --features silero --manifest-path /src/Cargo.toml \
    && /src/scripts/package-linux.sh forzac-$V-linux-x86_64"
 
 # Mac: the app signed ad hoc, the DMG and its own .sha256, the appcast (the key from the Keychain)
-macos/build.sh
+FORZAC_VOICE=1 macos/build.sh
 (cd dist && ../scripts/package-macos.sh $V && ../scripts/appcast.sh $V Forzac-$V-macos-arm64.dmg > appcast.xml)
 ```
 

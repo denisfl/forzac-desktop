@@ -7,24 +7,33 @@ pkgrel=1
 pkgdesc="Offline FB2 and EPUB reader with book-quality typesetting"
 arch=(x86_64 aarch64)
 url="https://forzac.app"
-license=(MPL-2.0 OFL-1.1 LPPL-1.2 BSD-3-Clause Apache-2.0)
+license=(MPL-2.0 OFL-1.1 LPPL-1.2 BSD-3-Clause BSD-2-Clause MIT Apache-2.0)
 # perl-file-mimeinfo gives xdg-open (outside GNOME/KDE, e.g. on Hyprland) types by file name, as file managers do;
 # without it `xdg-open book.fb2` sees text/xml by content (Omarchy opens that in nvim) and .fb2.zip as application/zip.
-depends=(gtk4 fontconfig perl-file-mimeinfo)
+# libpulse, curl: the voice that reads aloud, its sound and its download.
+depends=(gtk4 fontconfig perl-file-mimeinfo libpulse curl gcc-libs)
 makedepends=(cargo)
+# makepkg's LTO flags would make the voice's C++ part (core/src/speech/silero) an object that Rust's linker cannot read.
+options=(!lto)
 install=forzac.install
 source=("$pkgname-$pkgver.tar.gz::https://github.com/denisfl/forzac-desktop/archive/v$pkgver.tar.gz")
 sha256sums=('fcc1a3bf235e16c4a6fd85a2aa5fa02cbbfecbf7c8a506538f1bc9613bf989d9')
 # PDF's engine, as scripts/pdfium.sh pins it: no distribution packages PDFium as a library.
 _pdfium=8125
-source_x86_64=("pdfium-$_pdfium-x86_64.tgz::https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$_pdfium/pdfium-linux-x64.tgz")
-source_aarch64=("pdfium-$_pdfium-aarch64.tgz::https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$_pdfium/pdfium-linux-arm64.tgz")
-sha256sums_x86_64=('e1c3ce6e270cb5e0c20816b379ad9f2c1309972697c505f508de92bf5e7d6659')
-sha256sums_aarch64=('8b8818f2ec57d1b213d952ca6d7f0ffeca9d0110487d0e20ad83ba918bc92efa')
+# The voice's runtime, PyTorch Lite, as scripts/pytorch-linux.sh builds it for the release.
+_release=https://github.com/denisfl/forzac-desktop/releases/download/v$pkgver
+source_x86_64=("pdfium-$_pdfium-x86_64.tgz::https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$_pdfium/pdfium-linux-x64.tgz"
+  "pytorch-lite-$pkgver-x86_64.tar.xz::$_release/pytorch-lite-linux-x86_64.tar.xz")
+source_aarch64=("pdfium-$_pdfium-aarch64.tgz::https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$_pdfium/pdfium-linux-arm64.tgz"
+  "pytorch-lite-$pkgver-aarch64.tar.xz::$_release/pytorch-lite-linux-aarch64.tar.xz")
+sha256sums_x86_64=('e1c3ce6e270cb5e0c20816b379ad9f2c1309972697c505f508de92bf5e7d6659'
+  'SKIP') # updpkgsums, once the release is out
+sha256sums_aarch64=('8b8818f2ec57d1b213d952ca6d7f0ffeca9d0110487d0e20ad83ba918bc92efa'
+  'SKIP')
 
 build() {
   cd "forzac-desktop-$pkgver"
-  cargo build --release --locked -p forzac-gtk
+  PYTORCH_LITE=$srcdir cargo build --release --locked -p forzac-gtk --features silero
 }
 
 package() {
@@ -40,6 +49,7 @@ package() {
   cp -r data/icons/hicolor "$pkgdir/usr/share/icons/"
   install -Dm644 data/app.truenrth.forzac.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 data/forzac-mime.xml "$pkgdir/usr/share/mime/packages/forzac.xml"
+  install -Dm644 assets/pytorch/LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/pytorch-LICENSES.txt"
   install -Dm644 LICENSE assets/hyph/hyph-ru.lic.txt assets/hyph/hyph-en-us.lic.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
   for f in pt-serif pt-sans literata source-serif pt-mono golos-text stix-two-math; do
     install -Dm644 "assets/fonts/$f/OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/$f-OFL.txt"

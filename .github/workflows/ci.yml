@@ -41,9 +41,19 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: GTK 4 development files
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libpulse-dev
+      # The voice's runtime, built once per version of its script: CI on main fills the cache the release reads.
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/forzac/pytorch-lite/linux-${{ matrix.arch }}/install
+          key: pytorch-lite-linux-${{ matrix.arch }}-${{ hashFiles('scripts/pytorch-linux.sh') }}
+      - name: PyTorch Lite
+        run: |
+          dir=$(JOBS=$(nproc) scripts/pytorch-linux.sh)
+          echo "PYTORCH_LITE=$dir" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p forzac-gtk
+      - run: cargo build --release -p forzac-gtk --features silero
 
   macos:
     name: macOS shell (arm64)
@@ -54,4 +64,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: macos/build.sh
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/forzac/pytorch-lite/macos-arm64/install
+          key: pytorch-lite-macos-arm64-${{ hashFiles('scripts/pytorch-macos.sh') }}
+      - run: FORZAC_VOICE=1 JOBS=$(sysctl -n hw.ncpu) macos/build.sh

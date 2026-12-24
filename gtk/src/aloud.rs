@@ -1,6 +1,6 @@
 //! Reading aloud (`read-aloud`): the app's one loaded voice with its sound (the room, `ROOM`) and a book read by it
 //! ([`ReadAloud`]). The core makes the sound sentence by sentence and says which one is heard; this file gives the sound
-//! to ALSA (PipeWire and PulseAudio answer through its plugins), `aloud_media.rs` is the desktop's media controls,
+//! to PulseAudio or to PipeWire, which answers as it, `aloud_media.rs` is the desktop's media controls,
 //! `aloud_player.rs` the player in the window. Without the feature `silero` no book has a voice.
 
 use std::cell::{Cell, RefCell};
@@ -197,7 +197,7 @@ impl Sound {
             if let Err(e) = play(&output, hz, &playing)
                 && playing()
             {
-                on_main(move || sound_lost(&e.to_string()));
+                on_main(move || sound_lost(&e));
             }
         });
         Sound(on)
@@ -213,32 +213,107 @@ impl Drop for Sound {
 
 /// Plays `output` while `playing`, a tenth of a second ahead at most: a pause is heard at once.
 #[cfg(feature = "silero")]
-fn play(output: &Output, hz: u32, playing: &dyn Fn() -> bool) -> alsa::Result<()> {
-    use alsa::pcm::{Access, Format, HwParams, PCM};
-    let pcm = PCM::new("default", alsa::Direction::Playback, false)?;
-    let params = HwParams::any(&pcm)?;
-    params.set_rate_resample(true)?;
-    params.set_access(Access::RWInterleaved)?;
-    params.set_format(Format::float())?;
-    params.set_channels(1)?;
-    params.set_rate(hz, alsa::ValueOr::Nearest)?;
-    params.set_buffer_time_near(100_000, alsa::ValueOr::Nearest)?;
-    params.set_period_time_near(25_000, alsa::ValueOr::Nearest)?;
-    pcm.hw_params(&params)?;
-    let io = pcm.io_f32()?;
+fn play(output: &Output, hz: u32, playing: &dyn Fn() -> bool) -> Result<(), String> {
+    let stream = pulse::Stream::new(hz, hz / 10)?;
     let mut samples = vec![0.0; hz as usize / 50];
     while playing() {
         output.pull(&mut samples);
-        let mut rest = &samples[..];
-        while !rest.is_empty() {
-            match io.writei(rest) {
-                Ok(n) => rest = &rest[n..],
-                // An interruption (the computer slept, the sound came late) goes on; a device gone does not.
-                Err(e) => pcm.try_recover(e, true)?,
-            }
+        stream.write(&samples)?;
+    }
+    Ok(())
+}
+
+/// The few functions of PulseAudio's simple API that one stream of sound needs. PipeWire answers it on every
+/// distribution's desktop; ALSA's way to PipeWire is a package that Raspberry Pi OS comes without.
+#[cfg(feature = "silero")]
+mod pulse {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    use std::ptr::null;
+
+    #[repr(C)]
+    struct SampleSpec {
+        format: c_int,
+        rate: u32,
+        channels: u8,
+    }
+
+    /// In bytes; `u32::MAX` leaves one to the server.
+    #[repr(C)]
+    struct BufferAttr {
+        maxlength: u32,
+        tlength: u32,
+        prebuf: u32,
+        minreq: u32,
+        fragsize: u32,
+    }
+
+    #[link(name = "pulse-simple")]
+    unsafe extern "C" {
+        fn pa_simple_new(
+            server: *const c_char,
+            name: *const c_char,
+            direction: c_int,
+            device: *const c_char,
+            stream: *const c_char,
+            spec: *const SampleSpec,
+            map: *const c_void,
+            buffer: *const BufferAttr,
+            error: *mut c_int,
+        ) -> *mut c_void;
+        fn pa_simple_write(stream: *mut c_void, data: *const c_void, bytes: usize, error: *mut c_int) -> c_int;
+        fn pa_simple_free(stream: *mut c_void);
+    }
+
+    #[link(name = "pulse")]
+    unsafe extern "C" {
+        fn pa_strerror(error: c_int) -> *const c_char;
+    }
+
+    const PLAYBACK: c_int = 1;
+    /// `PA_SAMPLE_FLOAT32LE`: both architectures are little-endian.
+    const F32: c_int = 5;
+
+    /// Mono sound on its way to the desktop's output, wherever the desktop sends it.
+    pub struct Stream(*mut c_void);
+
+    impl Stream {
+        /// `ahead`: how many samples wait at the server at most.
+        pub fn new(hz: u32, ahead: u32) -> Result<Stream, String> {
+            let spec = SampleSpec { format: F32, rate: hz, channels: 1 };
+            let auto = u32::MAX;
+            let buffer = BufferAttr { maxlength: auto, tlength: ahead * 4, prebuf: auto, minreq: auto, fragsize: auto };
+            let mut error = 0;
+            // SAFETY: the strings end with a zero, the structures are laid out as in `pulse/simple.h`, and the server
+            // copies them all before the call returns.
+            let stream = unsafe {
+                let name = c"Forzac".as_ptr();
+                pa_simple_new(null(), name, PLAYBACK, null(), name, &spec, null(), &buffer, &mut error)
+            };
+            if stream.is_null() { Err(text(error)) } else { Ok(Stream(stream)) }
+        }
+
+        /// Waits until the server has room for `samples`.
+        pub fn write(&self, samples: &[f32]) -> Result<(), String> {
+            let mut error = 0;
+            // SAFETY: the stream lives until `drop`; the data is read before the call returns.
+            let done = unsafe { pa_simple_write(self.0, samples.as_ptr().cast(), size_of_val(samples), &mut error) };
+            if done < 0 { Err(text(error)) } else { Ok(()) }
         }
     }
-    pcm.drop()
+
+    impl Drop for Stream {
+        /// What still waits at the server is not heard.
+        fn drop(&mut self) {
+            // SAFETY: made by `pa_simple_new`, freed once.
+            unsafe { pa_simple_free(self.0) }
+        }
+    }
+
+    fn text(error: c_int) -> String {
+        // SAFETY: a static string for every number, null for none known.
+        let text = unsafe { pa_strerror(error) };
+        if text.is_null() { error.to_string() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
+    }
 }
 
 #[cfg(not(feature = "silero"))]

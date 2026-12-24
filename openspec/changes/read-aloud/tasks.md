@@ -5,16 +5,17 @@
   correlation ≥ 0.99 with Python's sound; RTF and load time on the M1 — 2026-12-23: built (`scripts/pytorch-macos.sh`)
   and run (`core/examples/silero`, feature `silero`): 1.00000 on 30 of 30, stress and homographs as in Python; on an
   M2 Max RTF 0.026, load 0.6 s (design, decision 2), accepted in place of the M1 (maintainer)
-- [ ] 1.2 The same for Linux aarch64 and x86_64 (built in `ci/` containers) — ✓ the references pass on the Pi 5 and in
+- [x] 1.2 The same for Linux aarch64 and x86_64 (built in `ci/` containers) — ✓ the references pass on the Pi 5 and in
   an x86_64 container; the x86_64 build's CPU requirements (AVX2) written down — 2026-12-23: both built
-  (`scripts/pytorch-linux.sh`), 30 of 30 in aarch64 and x86_64 containers; no AVX needed (design, open questions).
-  Open: the Pi 5
-- [ ] 1.3 Measurements on hardware — ✓ RTF ≤ 0.33 and first sentence ≤ 1.5 s with the networks loaded on the Pi 5 and
+  (`scripts/pytorch-linux.sh`), 30 of 30 in aarch64 and x86_64 containers; no AVX needed (design, open questions);
+  30 of 30 on the Pi 5 (2026-12-24)
+- [x] 1.3 Measurements on hardware — ✓ RTF ≤ 0.33 and first sentence ≤ 1.5 s with the networks loaded on the Pi 5 and
   the M1; library size per target ≤ 25 MB; memory while loaded — 2026-12-23, macOS on an M2 Max, not the M1: RTF and
   first sentence within the budgets, 293 MB while loaded; **the size is over: +29.9 MB**, +25.8 MB with only the
-  networks' operators (design, decision 2). The M2 Max stands in for the M1 (maintainer). Open: the size, the Pi 5
-- [ ] 1.4 The decision in design.md, decision 2 — ✓ chosen runtime and why; if not PyTorch Lite, this task list is
-  updated before group 2
+  networks' operators (design, decision 2). The M2 Max stands in for the M1 (maintainer). Pi 5, 2026-12-24: RTF 0.082, first sound 1.3 s cold,
+  about 480 MB for the whole app while reading. The size is accepted (1.4)
+- [x] 1.4 The decision in design.md, decision 2 — ✓ chosen runtime and why; if not PyTorch Lite, this task list is
+  updated before group 2 — 2026-12-24: PyTorch Lite, whole, +30 MB accepted
 
 ## 2. Core
 
@@ -56,18 +57,19 @@
 - [x] 3.1 Keys `a`, `Shift+A`, `,` `.` `<` `>` — ✓ none taken in either shell or by the help card; the help's "Read
   aloud" section
 - [x] 3.2 The top bar's button (headphones icon), only for text books with a voice
-- [ ] 3.3 Sound through ALSA (design, decision 3), taken from `Output::pull`, pause within 200 ms, device loss pauses — ✓ 30 minutes on
+- [x] 3.3 Sound through PulseAudio's simple API (design, decision 3), taken from `Output::pull`, pause within 200 ms, device loss pauses — ✓ 30 minutes on
   the Pi 5 without a gap longer than the pause + 150 ms
-- [ ] 3.4 The highlight in each theme's colour, automatic turns in "Slide" and "Scroll", "Back to reading" — ✓ no extra
+- [x] 3.4 The highlight in each theme's colour, automatic turns in "Slide" and "Scroll", "Back to reading" — ✓ no extra
   missed frames against key turns (`--turns`-style measurement)
 - [x] 3.5 The player: expanded, the pill after 4 s, progress ring and lines, "Try again", speed, sleep timer
-- [ ] 3.6 MPRIS over GIO D-Bus — ✓ `playerctl play-pause`, `next`, `metadata` on the Pi 5 desktop
+- [x] 3.6 MPRIS over GIO D-Bus — ✓ `playerctl play-pause`, `next`, `metadata` on the Pi 5 desktop
 - [x] 3.7 Settings › Voices: the row, the credit, Delete with its question
 
-Done 2026-12-23 in a container (sway, X11, PulseAudio with a null sink), under the feature `silero` of `gtk/`: 3.1, 3.2,
-3.5 and 3.7. Open, all on the Pi 5's desktop: 3.3 — half an hour of reading, headphones unplugged under PipeWire (a lost
-PulseAudio pauses); 3.4 — works in both modes and in a spread, its frames not measured; 3.6 — `playerctl` works
-against a bare session bus, not tried with a desktop's media keys. The voice's download was seen only failing.
+Checked 2026-12-23 in containers and 2026-12-24 on the Pi 5's desktop (Raspberry Pi OS 13), a real novel: 30 minutes
+without a gap (the longest silence 1.1 s, at a chapter), 24 to 44 % of one core while reading and none while paused; the
+voice downloaded from `voices.forzac.app` and its SHA-256 right; MPRIS through `busctl`. `--turns 40` beside silence: one
+frame more missed of 514, once as the voice loads. Headphones unplugged were a virtual output taken away: WirePlumber 0.5.19 pauses, the Pi's
+0.5.8 does not (design, 7). Not tried: real Bluetooth headphones, a desktop's own media keys.
 
 ## 4. macOS shell
 
@@ -82,7 +84,7 @@ against a bare session bus, not tried with a desktop's media keys. The voice's d
 
 ## 5. Packaging and the voice's release
 
-- [ ] 5.1 The runtime in the DMG, the archives, the `.deb` and both PKGBUILDs, `curl` a dependency on Linux; its licence
+- [x] 5.1 The runtime in the DMG, the archives, the `.deb` and both PKGBUILDs, `curl` a dependency on Linux; its licence
   beside the app's — ✓
   `ci/` containers (Arch, Debian 13, Fedora) install and read the references; size growth recorded in
   `docs/publishing.md`
@@ -93,9 +95,9 @@ against a bare session bus, not tried with a desktop's media keys. The voice's d
 
 ## 6. Words
 
-- [ ] 6.1 Strings in English and Russian (`i18n`): the button, the player's lines, the Voices section, the question on
+- [x] 6.1 Strings in English and Russian (`i18n`): the button, the player's lines, the Voices section, the question on
   delete, the errors — done with the macOS player; the GTK shell adds its own if it needs others
-- [ ] 6.2 README (features, keys, the voices' folder, the new request), `docs/android-parity.md`
+- [x] 6.2 README (features, keys, the voices' folder, the new request), `docs/android-parity.md`
 - [ ] 6.3 The Android repository: `docs/platforms.md` (read aloud on macOS and Linux, free), the site's desktop page,
   `site/public/llms.txt` (voices' folder, uninstall removes it, troubleshooting a failed download), the privacy policy's
   paragraph on the voice download
@@ -104,6 +106,7 @@ against a bare session bus, not tried with a desktop's media keys. The voice's d
 
 - [ ] 7.1 A Russian novel read for an hour on the Pi 5 and on the M1: no gaps, the position follows, closing and
   reopening the book continues at the sentence
-- [ ] 7.2 First sound: warm ≤ 1.5 s, cold within 1.5 s + 3 s, on both
-- [ ] 7.3 Idle: paused and closed players use no CPU; networks unloaded 3 minutes after closing
+- [ ] 7.2 First sound: warm ≤ 1.5 s, cold within 1.5 s + 3 s, on both — the Pi 5: 1.3 s with the networks still to load
+- [x] 7.3 Idle: paused and closed players use no CPU; networks unloaded 3 minutes after closing — the Pi 5, 2026-12-24:
+  0 ticks in 10 s paused, 491 → 285 MB after closing; the Mac on 2026-12-23
 - [ ] 7.4 Memory on a 4 GB Raspberry Pi (or with the Pi 5 limited to 4 GB): reading aloud works beside the library

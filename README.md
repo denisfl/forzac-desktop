@@ -4,8 +4,8 @@ An offline reader for FB2, FB3, EPUB, TXT and Markdown books with book-quality t
 at page edges — for Linux (first of all [Omarchy](https://omarchy.org)) and macOS. Keyboard first, few settings,
 free. The desktop sibling of Forzac for Android.
 
-**Status: not released yet.** Reading, search, bookmarks, highlights, the library and the interface in English and
-Russian work on Linux and macOS; the first release is being prepared ([docs/publishing.md](docs/publishing.md)). The stack
+**Status:** released before 1.0; the downloads are on [the releases page](https://github.com/denisfl/forzac-desktop/releases/latest)
+and on [forzac.app/desktop](https://forzac.app/desktop/). The stack
 is described in [ADR 0001](docs/adr/0001-stack.md), the spike results in [docs/spike.md](docs/spike.md), the plan to 1.0
 in [docs/roadmap.md](docs/roadmap.md).
 
@@ -36,10 +36,17 @@ Linux (GTK 4.14 or newer, fontconfig):
 cargo run --release -p forzac-gtk -- book.fb2.zip
 ```
 
+With "Read aloud" it also needs libpulse's development files and the voice's runtime, PyTorch Lite, which
+`scripts/pytorch-linux.sh` builds once (git, g++, [uv](https://docs.astral.sh/uv/)):
+
+```bash
+PYTORCH_LITE=$(scripts/pytorch-linux.sh) cargo run --release -p forzac-gtk --features silero -- book.fb2.zip
+```
+
 macOS (Xcode command line tools, Rust with the `aarch64-apple-darwin` target):
 
 ```bash
-macos/build.sh && open macos/build/Forzac.app
+macos/build.sh && open macos/build/Forzac.app      # FORZAC_VOICE=1 macos/build.sh: with "Read aloud"
 ```
 
 `Forzac.app` opens books from Finder ("Open With", or set it as the default app for EPUB and FB2), from `⌘O` and from
@@ -77,6 +84,15 @@ reading theme, chosen there without a book — the language and syncing. The sta
 `$XDG_DATA_HOME/forzac/state` on Linux and `~/Library/Application Support/Forzac/state` on macOS, cover thumbnails in
 `$XDG_CACHE_HOME/forzac/covers` and `~/Library/Caches/Forzac/covers`.
 
+**Read aloud.** A book in Russian is read by a voice that works on the computer, without the network: `a` or the
+headphones in the menu. The first time Forzac downloads the voice (223 MB, from `voices.forzac.app`), the only request
+it makes for it; nothing about the book is sent. The sentence heard is marked and the pages follow it; the player at the
+foot of the page has the speed, the sentences back and forward and a sleep timer, and the system's media keys work. The
+book reopens at the sentence where the voice stopped. The voice lies in `$XDG_DATA_HOME/forzac/voices` on Linux and
+`~/Library/Application Support/Forzac/voices` on macOS; Settings › Voices in the library deletes it. Reading pauses when
+the headphones are unplugged; on Linux that is WirePlumber's doing, and Raspberry Pi OS 13 has one too old for it: there
+the voice goes on through the next output. Other languages have no voice yet.
+
 Tests: `cargo test -p forzac-core`. Measurements on a Linux desktop: `scripts/measure.sh book.fb2.zip`.
 
 ## Keys
@@ -102,6 +118,10 @@ Tests: `cargo test -p forzac-core`. Measurements on a Linux desktop: `scripts/me
 | `s` | settings: theme, font, text size, line spacing, alignment, margins, pages (`j` `k` choose, `h` `l` change; macOS also `⌘,`) |
 | `+` `−` `0` | text size, the default size |
 | `t` `T` | theme |
+| `a` | read aloud, pause, go on; after turning away, back to the sentence being read |
+| `,` `.` | the previous / next sentence |
+| `<` `>` | slower / faster |
+| `A` (or `Esc`) | stop reading aloud |
 | `f` `F11` (macOS: `⌃⌘F`) | full screen |
 | `?` | the keys (`Esc` closes) |
 | `q` `Ctrl+W` (macOS: `⌘W`) | close |
@@ -117,8 +137,8 @@ Keys work in any keyboard layout. The interface is in English or Russian, as the
 
 ## Install on Linux
 
-Nothing is published yet. Arch and Omarchy: the AUR packages `forzac` (builds from source) and `forzac-bin` (the
-release build), in `packaging/aur/`; Omarchy is checked in an Arch x86_64 container only, not on hardware. Raspberry Pi
+The files are on [the releases page](https://github.com/denisfl/forzac-desktop/releases/latest). Arch and Omarchy: the AUR packages `forzac` (builds from source) and `forzac-bin` (the
+release build), in `packaging/aur/` and not in the AUR itself yet; Omarchy is checked in an Arch x86_64 container only, not on hardware. Raspberry Pi
 OS 13 (arm64): `sudo apt install ./forzac-linux-arm64.deb`, made by `scripts/package-deb.sh` in Debian 13
 (`ci/debian.Dockerfile`; the release workflow builds it). Forzac runs as one process: books opened while it runs open
 in new windows of that process.
@@ -140,5 +160,7 @@ xdg-mime default app.truenrth.forzac.desktop application/epub+zip application/x-
 ## Licences
 
 The code is licensed under the [Mozilla Public License 2.0](LICENSE). Bundled: PT Serif, Literata, Source Serif 4, PT Sans and STIX Two Math — SIL Open Font License 1.1 (`OFL.txt` in each `assets/fonts/` folder); Russian hyphenation patterns — LPPL 1.2 or later, English — free use
-with the notice kept (`assets/hyph/*.lic.txt`). The macOS app embeds [Sparkle](https://sparkle-project.org) — MIT
+with the notice kept (`assets/hyph/*.lic.txt`). The runtime of the voice, PyTorch Lite with its libraries, is built in: BSD, MIT, Apache 2.0 and MPL 2.0
+(`assets/pytorch/LICENSES.txt`). The voice "Xenia" by [Silero](https://silero.ai) is downloaded, not bundled: CC BY-NC-SA 4.0, for
+non-commercial use. The macOS app embeds [Sparkle](https://sparkle-project.org) — MIT
 (`Contents/Resources/licenses/Sparkle-LICENSE`).
