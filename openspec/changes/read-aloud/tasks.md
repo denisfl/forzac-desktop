@@ -88,9 +88,9 @@ frame more missed of 514, once as the voice loads. Headphones unplugged were a v
   beside the app's — ✓
   `ci/` containers (Arch, Debian 13, Fedora) install and read the references; size growth recorded in
   `docs/publishing.md`
-- [ ] 5.2 `voices.forzac.app/ru-xenia-1/`, already served for the iOS app: the licence text and a note beside the files
+- [x] 5.2 `voices.forzac.app/ru-xenia-1/`, already served for the iOS app: the licence text and a note beside the files
   (CC BY-NC-SA 4.0, credit and link, converted by `export.py` with weights unchanged, no commercial use) — ✓ the
-  files' SHA-256 equal the app's table
+  files' SHA-256 equal the app's table — 2026-12-25: `LICENSE.txt` there, kept in `docs/voices/ru-xenia-1/`
 - [x] 5.3 The release workflow builds the runtime per target (or caches it) — ✓ a tag builds all assets — v0.21.0,
   2026-12-24: 9 minutes from the cache that CI on `main` had filled
 
