@@ -3,6 +3,7 @@
 //! these through the C ABI.
 
 pub mod aloud;
+pub mod english_numbers;
 pub mod russian_numbers;
 pub mod silero;
 pub mod voices;
